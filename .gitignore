@@ -46,3 +46,7 @@ src/plugins/
 *.njsproj
 *.sln
 *.sw?
+
+# Operator-managed account portal credentials and local data
+/portal-credentials/
+/admin-portal/*.sqlite*

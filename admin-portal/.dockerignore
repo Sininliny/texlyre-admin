@@ -1,0 +1,5 @@
+*
+!Dockerfile
+!*.mjs
+!portal.css
+!portal.js

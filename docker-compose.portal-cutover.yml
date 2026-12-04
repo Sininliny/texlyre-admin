@@ -1,0 +1,27 @@
+# Append after the current overrides and docker-compose.portal.yml at cutover.
+# Verify the existing service and router names against docker compose config.
+services:
+  texlyre-frontend:
+    labels:
+      traefik.http.routers.frontend-secure.middlewares: portal-session@docker
+
+  yjs:
+    labels:
+      traefik.http.routers.yjs.service: portal-yjs@docker
+
+  forgejo:
+    environment:
+      FORGEJO__security__MIN_PASSWORD_LENGTH: "10"
+      FORGEJO__service__DISABLE_REGISTRATION: "true"
+
+  account-portal:
+    labels:
+      traefik.http.routers.portal-forgejo-login.rule: Host(`git.${BASE_DOMAIN}`) && Method(`POST`) && PathRegexp(`^/user/(login|two_factor(/scratch)?|webauthn/assertion)/?$`)
+      traefik.http.routers.portal-forgejo-login.entrypoints: websecure
+      traefik.http.routers.portal-forgejo-login.priority: "10000"
+      traefik.http.routers.portal-forgejo-login.tls.certresolver: letsencrypt
+      traefik.http.routers.portal-forgejo-login.middlewares: portal-forgejo-login-limit@docker
+      traefik.http.routers.portal-forgejo-login.service: ${PORTAL_FORGEJO_TRAEFIK_SERVICE:-forgejo}@docker
+      traefik.http.middlewares.portal-forgejo-login-limit.ratelimit.average: "10"
+      traefik.http.middlewares.portal-forgejo-login-limit.ratelimit.period: "1m"
+      traefik.http.middlewares.portal-forgejo-login-limit.ratelimit.burst: "10"

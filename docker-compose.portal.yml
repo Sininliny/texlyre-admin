@@ -1,0 +1,51 @@
+# Append to the existing COMPOSE_FILE list to stage the portal.
+services:
+  account-portal:
+    build: ./admin-portal
+    restart: unless-stopped
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      BASE_DOMAIN: ${BASE_DOMAIN:?Set the TeXlyre base domain}
+      PORTAL_BOT_USERNAME: ${PORTAL_BOT_USERNAME:-portal-bot}
+      PORTAL_ARCHIVE_ORG: ${PORTAL_ARCHIVE_ORG:-portal-archive}
+      PORTAL_YJS_UPSTREAM: ${PORTAL_YJS_UPSTREAM:-http://texlyre-yjs:1234}
+      PORTAL_OAUTH_CLIENT_ID_FILE: /run/portal-credentials/oauth-client-id
+      PORTAL_OAUTH_CLIENT_SECRET_FILE: /run/portal-credentials/oauth-client-secret
+      PORTAL_FORGEJO_ADMIN_TOKEN_FILE: /run/portal-credentials/forgejo-admin-token
+    volumes:
+      - portal-data:/data
+      - type: bind
+        source: ./portal-credentials
+        target: /run/portal-credentials
+        read_only: true
+        bind:
+          create_host_path: false
+    networks: [traefik]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/health').then(r=>{if(!r.ok)process.exitCode=1}).catch(()=>process.exitCode=1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: ${COMPOSE_PROJECT_NAME:-texlyre}-traefik
+      traefik.http.routers.account-portal.rule: Host(`auth.${BASE_DOMAIN}`)
+      traefik.http.routers.account-portal.entrypoints: websecure
+      traefik.http.routers.account-portal.tls.certresolver: letsencrypt
+      traefik.http.routers.account-portal.service: account-portal
+      traefik.http.routers.editor-account.rule: Host(`texlyre.${BASE_DOMAIN}`) && PathPrefix(`/_account/`)
+      traefik.http.routers.editor-account.entrypoints: websecure
+      traefik.http.routers.editor-account.tls.certresolver: letsencrypt
+      traefik.http.routers.editor-account.service: account-portal
+      traefik.http.services.account-portal.loadbalancer.server.port: "3000"
+      traefik.http.services.portal-yjs.loadbalancer.server.port: "3002"
+      traefik.http.middlewares.portal-session.forwardauth.address: http://account-portal:3001/verify
+      traefik.http.middlewares.portal-session.forwardauth.trustForwardHeader: "false"
+      traefik.http.middlewares.portal-session.forwardauth.authRequestHeaders: Cookie,Accept,Sec-Fetch-Mode
+      traefik.http.middlewares.portal-session.forwardauth.preserveLocationHeader: "true"
+
+volumes:
+  portal-data:
