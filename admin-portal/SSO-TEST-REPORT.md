@@ -11,15 +11,17 @@ December 5, 2026. Testing used synthetic accounts in Codex Cloud. The public rel
 | Member and admin menu | Chromium verified Account and Forgejo links and Sign out. Admin was present for the administrator and absent for the member. | Deferred |
 | TeXlyre sign-out and portal sign-out | Chromium verified that editor sign-out returns to portal sign-in and that Forgejo requires fresh credentials. Portal tests verified that revoking either side of the session family ends the other side. | Deferred |
 | Disable user and terminate sync | The admin portal disabled the member, blocked their next editor request and closed their existing Yjs connections. Re-enabling required a fresh session. | Deferred |
-| Offline editing and reconnect | The two-client browser scenario verified collaboration and catch-up on reconnect. | Deferred |
+| Offline editing and reconnect | Chromium cut the first browser's network with the project open. The editor accepted a local edit and the second browser received it after reconnection. | Deferred |
 | Managed settings | Chromium changed the provider in localStorage. Reload restored WebSocket and displayed the disabled control and management note. | Deferred |
 | Migrate local and guest data | Chromium created accounts with the genuine 0.14.1 frontend. The fork rejected a wrong old password, retained the existing user and project share IDs, decrypted the migrated token under the portal key, and moved a guest's project with explicit consent. | Deferred |
-| Navigation across the portal, editor and Forgejo | Portal header links and the Forgejo 15 `custom/extra_links` hook were checked. | Deferred |
+| Navigation across the portal, editor and Forgejo | Chromium opened the portal and Forgejo navigation. The Forgejo 15 `custom/extra_links` template rendered the correct TeXlyre and Account URLs. | Deferred |
 | Identity is uncached and refuses cross-site requests | Portal tests verified 401 without a session, 403 for cross-origin Fetch Metadata, no-store and no CORS header. Chromium found no stored identity response or raw key after migration. | Deferred |
-| Simultaneous and sequential collaboration | Two Chromium contexts opened a live linked document and the second received the first browser's edits through Yjs. | Deferred |
+| Simultaneous and sequential collaboration | Two Chromium contexts joined a linked document, converged after concurrent edits, and received sequential edits through Yjs. | Deferred |
 | Roll back to 0.14.1 | A disposable operator fixture restored the saved Compose environment. Chromium switched back to genuine 0.14.1 using the migrated browser profile. The old login screen opened, and the linked account's replaced password hash rejected its former password. The pre-rollout export is the recovery path for native login after rollback. | Deferred |
 | Resource check | The patch adds no long-running service. Azure `free -h` and `docker stats --no-stream` are production measurements. | Deferred |
 
 A cold offline launch can open the remembered profile up to the last verified session expiry. The browser retrieves the encryption key again when it reconnects. An already-open tab can keep using its in-memory key while offline. Rotating the portal secret changes every profile's key.
+
+Five portal regression groups and 1,194 existing tests passed. A standalone Firefox ESR run could not complete its browser session in the Cloud sandbox. A Firefox pass remains pending.
 
 The release tag is `frontend-v0.14.10-sso.1`. The workflow records the image digest after a successful GHCR upload.
