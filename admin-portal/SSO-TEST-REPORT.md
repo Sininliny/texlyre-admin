@@ -24,4 +24,4 @@ A cold offline launch can open the remembered profile up to the last verified se
 
 Five portal regression groups and 1,194 existing tests passed. A standalone Firefox ESR run could not complete its browser session in the Cloud sandbox. A Firefox pass remains pending.
 
-The release tag is `frontend-v0.14.10-sso.1`. The workflow records the image digest after a successful GHCR upload.
+GitHub Actions published `ghcr.io/sininliny/texlyre-frontend:frontend-v0.14.10-sso.1`. GHCR returned HTTP 200 using an anonymous registry token. The OCI index digest is `sha256:f90bf97e2a00a1a678bb6f2b43aa045f643a2bd8e47d5074ae5ac37a1b4beeeb`. The linux/amd64 manifest digest is `sha256:fd192f966b15d8564e1bca020e471ad8cab1f5fa0638495450ffd9ea1d57cc6`. [Image workflow](https://github.com/Sininliny/texlyre-admin/actions/runs/47449513101)
