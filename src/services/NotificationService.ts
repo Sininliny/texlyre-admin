@@ -1,3 +1,4 @@
+import { currentStorageUserId } from './PortalRuntime';
 // src/services/NotificationService.ts
 import type { NotificationType, ToastEventType } from '../types/notifications';
 
@@ -22,7 +23,7 @@ export function shouldShowNotification(
 	fallback: NotificationMode = 'all',
 ): boolean {
 	try {
-		const userId = localStorage.getItem('texlyre-current-user');
+		const userId = currentStorageUserId();
 		const storageKey = userId
 			? `texlyre-user-${userId}-settings`
 			: 'texlyre-settings';

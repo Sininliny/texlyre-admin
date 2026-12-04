@@ -1,3 +1,5 @@
+import { configurePortal, portalConfig, applyManagedSettings } from './services/PortalRuntime';
+import { PortalBootstrap } from './components/auth/PortalBootstrap';
 /*
  * TeXlyre - A local-first LaTeX & Typst collaborative web editor
  * Copyright (C) 2026 TeXlyre
@@ -186,8 +188,10 @@ async function initUserData(): Promise<void> {
 		const isMobile = isMobileDevice();
 		const userdataFile = isMobile ? 'userdata.mobile.json' : 'userdata.json';
 
-		const response = await fetch(`${BASE_PATH}/${userdataFile}`);
+		const response = await fetch(`${BASE_PATH}/${userdataFile}`, { cache: 'no-cache' });
+		if (!response.ok) throw new Error('User data unavailable');
 		const userData = await response.json();
+		configurePortal(userData);
 		const version = userData.version || '1.0.0';
 
 		const settings = applyUserDataVersion(
@@ -208,6 +212,7 @@ async function initUserData(): Promise<void> {
 			JSON.stringify({ version, settings, properties }),
 		);
 	} catch (error) {
+		configurePortal();
 		moduleLog.warn('Failed to load default user data:', error);
 	}
 }
@@ -266,23 +271,24 @@ function setupDirection() {
 
 async function startApp() {
 	try {
-		await Promise.all([
-			initDatabases(),
-			authService.initialize(),
-			initUserData(),
-		]);
+		await initUserData();
+		await initDatabases();
+		await authService.initialize();
+		if (!portalConfig()) {
+			applyManagedSettings(authService.getCurrentUser()?.id ?? null);
+			setupGuestCleanup();
+		}
 	} catch (error) {
 		moduleLog.error('Error during initialization:', error);
 	}
 
 	ReactDOM.createRoot(document.getElementById('root')!).render(
 		<React.StrictMode>
-			<App />
+			<PortalBootstrap><App /></PortalBootstrap>
 		</React.StrictMode>,
 	);
 }
 
 applyStoredViewport();
 setupDirection();
-setupGuestCleanup();
 startApp();

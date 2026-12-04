@@ -16,6 +16,7 @@ import { generateRandomColor } from '../utils/colorUtils';
 import { cleanupProjectDatabases } from '../utils/dbDeleteUtils';
 import { generateYjsProjectId } from '../utils/urlUtils';
 import { getUserDataKey } from '../utils/userDataUtils';
+import { portalConfig, setPortalUserId } from './PortalRuntime';
 import { diskBackupService } from './DiskBackupService';
 
 const moduleLog = createNamedLogger('AuthService');
@@ -57,6 +58,8 @@ class AuthService {
 					}
 				},
 			});
+
+			if (portalConfig()) return;
 
 			const userId = localStorage.getItem('texlyre-current-user');
 			if (userId) {
@@ -240,30 +243,17 @@ class AuthService {
 		}
 	}
 
-	private async transferGuestProjects(
+	async transferGuestProjects(
 		oldUserId: string,
 		newUserId: string,
 	): Promise<void> {
-		if (!this.db) return;
-
-		try {
-			const guestProjects = await this.getProjectsByUser(oldUserId);
-
-			for (const project of guestProjects) {
-				const updatedProject = {
-					...project,
-					ownerId: newUserId,
-					updatedAt: Date.now(),
-				};
-				await this.db.put(this.PROJECT_STORE, updatedProject);
-			}
-
-			moduleLog.info(
-				`Transferred ${guestProjects.length} projects from guest ${oldUserId} to user ${newUserId}`,
-			);
-		} catch (error) {
-			moduleLog.error('Error transferring guest projects:', error);
+		const db = await this.getDatabase();
+		const tx = db.transaction(this.PROJECT_STORE, 'readwrite');
+		const projects = await tx.store.index('ownerId').getAll(oldUserId);
+		for (const project of projects) {
+			await tx.store.put({ ...project, ownerId: newUserId, updatedAt: Date.now() });
 		}
+		await tx.done;
 	}
 
 	async cleanupExpiredGuests(): Promise<void> {
@@ -404,6 +394,11 @@ class AuthService {
 		localStorage.setItem('texlyre-current-user', user.id);
 
 		return user;
+	}
+
+	activatePortalUser(user: User | null) {
+		this.currentUser = user;
+		setPortalUserId(user?.id ?? null);
 	}
 
 	async logout(): Promise<void> {
@@ -697,7 +692,9 @@ class AuthService {
 
 	async getProjectById(id: string): Promise<Project | null> {
 		if (!this.db) await this.initialize();
-		return this.db?.get(this.PROJECT_STORE, id);
+		const project = await this.db?.get(this.PROJECT_STORE, id);
+		if (portalConfig() && project?.ownerId !== this.currentUser?.id) return null;
+		return project ?? null;
 	}
 
 	async getProjectsByUser(userId?: string): Promise<Project[]> {

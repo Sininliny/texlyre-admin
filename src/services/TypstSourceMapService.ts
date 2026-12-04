@@ -1,3 +1,4 @@
+import { currentStorageUserId } from './PortalRuntime';
 // src/services/TypstSourceMapService.ts
 import { nanoid } from 'nanoid';
 
@@ -225,7 +226,7 @@ class TypstSourceMapService implements SourceMapService {
 	}
 
 	isEnabled(): boolean {
-		const userId = localStorage.getItem('texlyre-current-user');
+		const userId = currentStorageUserId();
 		const storageKey = userId
 			? `texlyre-user-${userId}-settings`
 			: 'texlyre-settings';

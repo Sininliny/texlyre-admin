@@ -1,3 +1,4 @@
+import { usePortal } from '../../contexts/PortalContext';
 // src/components/profile/DeleteAccountModal.tsx
 import type React from 'react';
 import { useState } from 'react';
@@ -26,12 +27,13 @@ const DeleteAccountModal: React.FC<DeleteAccountModalProps> = ({
 	onOpenExport,
 }) => {
 	const { user, verifyPassword, getProjects } = useAuth();
+	const portal = usePortal();
 	const [currentPassword, setCurrentPassword] = useState('');
 	const [confirmationText, setConfirmationText] = useState('');
 	const [isDeleting, setIsDeleting] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 
-	const expectedConfirmationText = `DELETE ${user?.username || ''}`;
+	const expectedConfirmationText = `DELETE ${portal?.username || user?.username || ''}`;
 
 	const handleDelete = async () => {
 		if (!user) return;
@@ -40,7 +42,7 @@ const DeleteAccountModal: React.FC<DeleteAccountModalProps> = ({
 		setError(null);
 
 		try {
-			if (!currentPassword) {
+			if (!portal && !currentPassword) {
 				throw new Error(t('Password is required to delete your account'));
 			}
 
@@ -52,13 +54,16 @@ const DeleteAccountModal: React.FC<DeleteAccountModalProps> = ({
 				);
 			}
 
-			const isPasswordValid = await verifyPassword(user.id, currentPassword);
+			const isPasswordValid = portal
+				? !!portal.localKey
+				: await verifyPassword(user.id, currentPassword);
 			if (!isPasswordValid) {
 				throw new Error(t('Incorrect password'));
 			}
 
 			await deleteUserAccount(user.id);
-			onAccountDeleted();
+			if (portal) await portal.signOut();
+			else onAccountDeleted();
 		} catch (error) {
 			setError(
 				error instanceof Error ? error.message : t('Failed to delete account'),
@@ -71,10 +76,6 @@ const DeleteAccountModal: React.FC<DeleteAccountModalProps> = ({
 	const deleteUserAccount = async (userId: string): Promise<void> => {
 		const projects = await getProjects();
 
-		for (const project of projects) {
-			await cleanupProjectDatabases(project);
-		}
-
 		// Import authService only for direct database access
 		// This is needed because we need to delete from multiple stores in a transaction
 		const { authService } = await import('../../services/AuthService');
@@ -82,6 +83,18 @@ const DeleteAccountModal: React.FC<DeleteAccountModalProps> = ({
 		const authDb = authService.db;
 		if (!authDb) {
 			throw new Error(t('Database not available'));
+		}
+
+		const allProjects = portal ? await authDb.getAll('projects') : [];
+		for (const project of projects) {
+			if (
+				!allProjects.some(
+					(other) =>
+						other.ownerId !== userId && other.docUrl === project.docUrl,
+				)
+			) {
+				await cleanupProjectDatabases(project);
+			}
 		}
 
 		const tx = authDb.transaction(['projects', 'users'], 'readwrite');
@@ -147,7 +160,9 @@ const DeleteAccountModal: React.FC<DeleteAccountModalProps> = ({
 		<Modal
 			isOpen={isOpen}
 			onClose={handleClose}
-			title={t('Delete Account')}
+			title={
+				portal ? t('Remove my data from this browser') : t('Delete Account')
+			}
 			icon={TrashIcon}
 			size='medium'
 		>
@@ -160,7 +175,11 @@ const DeleteAccountModal: React.FC<DeleteAccountModalProps> = ({
 
 				<div className='ui-message' data-tone='warning'>
 					<h4>{t('\u26A0\uFE0F Warning: This action cannot be undone')}</h4>
-					<p>{t('Deleting your account will permanently remove:')}</p>
+					<p>
+						{portal
+							? t('This removes local data from this browser:')
+							: t('Deleting your account will permanently remove:')}
+					</p>
 					<ul>
 						<li>
 							<strong>{t('All your projects')}</strong>&nbsp;
@@ -188,19 +207,21 @@ const DeleteAccountModal: React.FC<DeleteAccountModalProps> = ({
 					</p>
 				</div>
 
-				<div className='ui-field' data-spacing='section'>
-					<label htmlFor='current-password'>
-						{t('Enter your password to confirm')}
-					</label>
-					<input
-						type='password'
-						id='current-password'
-						value={currentPassword}
-						onChange={(e) => setCurrentPassword(e.target.value)}
-						disabled={isDeleting}
-						placeholder={t('Enter your password')}
-					/>
-				</div>
+				{!portal && (
+					<div className='ui-field' data-spacing='section'>
+						<label htmlFor='current-password'>
+							{t('Enter your password to confirm')}
+						</label>
+						<input
+							type='password'
+							id='current-password'
+							value={currentPassword}
+							onChange={(e) => setCurrentPassword(e.target.value)}
+							disabled={isDeleting}
+							placeholder={t('Enter your password')}
+						/>
+					</div>
+				)}
 
 				<div className='ui-field' data-spacing='section'>
 					<label htmlFor='confirmation-text'>
@@ -259,7 +280,7 @@ const DeleteAccountModal: React.FC<DeleteAccountModalProps> = ({
 						onClick={handleDelete}
 						disabled={
 							isDeleting ||
-							!currentPassword ||
+							!(portal ? portal.localKey : currentPassword) ||
 							confirmationText !== expectedConfirmationText
 						}
 					>

@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto';
 import http from 'node:http';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -26,6 +27,8 @@ export function readConfig(env = process.env) {
     if (!value) throw new Error('Credential file is empty for ' + name + '.');
     return value;
   };
+  const localKeySecret = readFileSync(env.PORTAL_LOCAL_KEY_SECRET_FILE || '/run/portal-credentials/local-key-secret');
+  if (localKeySecret.length !== 32) throw new Error('The local-key secret must contain 32 random bytes.');
   const editorOrigin = 'https://texlyre.' + base;
   const forgejoOrigin = 'https://git.' + base;
   const yjsUpstream = new URL(env.PORTAL_YJS_UPSTREAM || 'http://texlyre-yjs:1234');
@@ -36,6 +39,7 @@ export function readConfig(env = process.env) {
   return {
     authOrigin: 'https://auth.' + base, editorOrigin, forgejoOrigin, yjsUpstream,
     clientId: credentials('PORTAL_OAUTH_CLIENT_ID'), clientSecret: credentials('PORTAL_OAUTH_CLIENT_SECRET'),
+    localKeySecret,
     adminToken: credentials('PORTAL_FORGEJO_ADMIN_TOKEN'),
     botUsername: username(env.PORTAL_BOT_USERNAME || 'portal-bot'),
     archiveOrg: username(env.PORTAL_ARCHIVE_ORG || 'portal-archive'),
@@ -95,7 +99,7 @@ function returnPath(value, origin) {
   if (!value?.startsWith('/') || value.startsWith('//') || value.includes('\\') || value.length > 3000) return '/texlyre/';
   const uri = new URL(value, origin);
   return uri.origin === origin && (uri.pathname === '/texlyre' || uri.pathname.startsWith('/texlyre/'))
-    ? uri.pathname + uri.search : '/texlyre/';
+    ? uri.pathname + uri.search + uri.hash : '/texlyre/';
 }
 
 function limiter() {
@@ -160,7 +164,41 @@ export function createPortal(config, forgejo = forgejoClient(config)) {
     return html(res, view.editorHandoff(config, token));
   }
 
+  function revokeFamily(req, res, audience, cookieName) {
+    const session = store.lookupSession(audience, getCookie(req, cookieName));
+    if (session) query('DELETE FROM sessions WHERE family = ?').run(session.family);
+    setCookie(res, cookieName, '', 0);
+    if (!session) return config.authOrigin + '/';
+    const ticket = store.exchange('logout', {}, minute);
+    return config.forgejoOrigin + '/_account/sign-out?ticket=' + ticket;
+  }
+
   async function onEditor(req, res, url) {
+    if (req.method === 'GET' && url.pathname === '/_account/me') {
+      const site = req.headers['sec-fetch-site'];
+      if (site !== undefined && site !== 'same-origin') return res.writeHead(403).end();
+      const session = store.lookupSession('editor', getCookie(req, editorCookie));
+      const user = await identity(session);
+      if (!user || !store.lookupSession('editor', getCookie(req, editorCookie))) return res.writeHead(401).end();
+      const subject = String(user.id);
+      const isAdmin = user.is_admin === true;
+      const localKey = createHmac('sha256', config.localKeySecret).update('forgejo:' + subject).digest('base64url');
+      return res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' }).end(JSON.stringify({
+        subject, username: user.login, displayName: user.full_name?.trim() || user.login,
+        isAdmin, localKey, sessionExpires: session.expires,
+        links: {
+          account: config.authOrigin + '/account',
+          ...(isAdmin ? { admin: config.authOrigin + '/admin' } : {}),
+          forgejo: config.forgejoOrigin + '/',
+          signIn: config.authOrigin + '/',
+        },
+      }));
+    }
+    if (req.method === 'POST' && url.pathname === '/_account/logout') {
+      if (req.headers.origin !== config.editorOrigin) return res.writeHead(403).end();
+      const next = revokeFamily(req, res, 'editor', editorCookie);
+      return res.writeHead(204, { 'X-Portal-Sign-Out': next }).end();
+    }
     if (req.method === 'GET' && url.pathname === '/_account/start') {
       return html(res, view.editorStart(config, returnPath(url.searchParams.get('to'), config.editorOrigin)));
     }
@@ -209,7 +247,7 @@ export function createPortal(config, forgejo = forgejoClient(config)) {
       query('INSERT INTO last_login VALUES (?, ?) ON CONFLICT(subject) DO UPDATE SET time = excluded.time')
         .run(user.id, Date.now());
       store.audit(user.login, 'Signed in');
-      return flow.editor ? handoff(res, session) : redirect(res, '/account');
+      return (flow.editor || !user.is_admin) ? handoff(res, session) : redirect(res, '/account');
     }
 
     const settings = store.settings();
@@ -241,15 +279,13 @@ export function createPortal(config, forgejo = forgejoClient(config)) {
         return html(res, view.message('Password saved', 'You can now sign in with your new password.'));
       }
       if (pathname === '/logout') {
-        const session = store.lookupSession('auth', getCookie(req, authCookie));
-        if (session) query('DELETE FROM sessions WHERE family = ?').run(session.family);
-        setCookie(res, authCookie, '', 0);
-        return redirect(res, '/');
+        return redirect(res, revokeFamily(req, res, 'auth', authCookie));
       }
 
       return accounts.mutate(async () => {
         const session = store.lookupSession('auth', getCookie(req, authCookie));
-        const user = await identity(session);
+        const agent = await identity(session);
+        const user = agent && { ...agent, portalNavigation: config };
         if (!user) throw new PortalError(401, 'Sign in to continue.');
         if (pathname === '/account') {
           await forgejo.update(user, { full_name: displayName(form.get('name')) });
@@ -275,7 +311,8 @@ export function createPortal(config, forgejo = forgejoClient(config)) {
     if (pathname === '/setup' || pathname === '/reset') return html(res, view.passwordPage(csrf, pathname.slice(1)));
 
     const session = store.lookupSession('auth', getCookie(req, authCookie));
-    const user = await identity(session);
+    const agent = await identity(session);
+    const user = agent && { ...agent, portalNavigation: config };
     if (pathname === '/') {
       if (user) return nextEditor ? handoff(res, session) : redirect(res, '/account');
       return html(res, view.signIn(csrf, settings.mode, nextEditor));
@@ -367,14 +404,22 @@ export function createPortal(config, forgejo = forgejoClient(config)) {
     try {
       const host = req.headers.host;
       const editor = host === new URL(config.editorOrigin).host;
-      if (!editor && host !== new URL(config.authOrigin).host) throw new PortalError(421, 'Unknown site.');
-      const url = new URL(req.url, editor ? config.editorOrigin : config.authOrigin);
-      const asset = editor ? '/_account' : '';
+      const git = host === new URL(config.forgejoOrigin).host;
+      if (!editor && !git && host !== new URL(config.authOrigin).host) throw new PortalError(421, 'Unknown site.');
+      const url = new URL(req.url, editor ? config.editorOrigin : git ? config.forgejoOrigin : config.authOrigin);
+      const asset = editor || git ? '/_account' : '';
       if (req.method === 'GET' && url.pathname === asset + '/portal.css') {
         return res.writeHead(200, { 'Content-Type': 'text/css; charset=utf-8' }).end(css);
       }
       if (req.method === 'GET' && url.pathname === asset + '/portal.js') {
         return res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' }).end(js);
+      }
+      if (git) {
+        if (req.method !== 'GET' || url.pathname !== '/_account/sign-out') return res.writeHead(404).end();
+        if (!store.redeem('logout', url.searchParams.get('ticket'))) return redirect(res, config.authOrigin + '/');
+        const csp = res.getHeader('Content-Security-Policy');
+        res.setHeader('Content-Security-Policy', csp + "; connect-src 'self'");
+        return html(res, view.forgejoSignOut(config));
       }
       if (editor) return await onEditor(req, res, url);
       return await onAuth(req, res, url);

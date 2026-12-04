@@ -1,0 +1,18 @@
+services:
+  texlyre-frontend:
+    image: ${TEXLYRE_FRONTEND_IMAGE:?Set TEXLYRE_FRONTEND_IMAGE}
+  forgejo:
+    volumes:
+      - type: bind
+        source: ./portal-extra-links.tmpl
+        target: /data/gitea/templates/custom/extra_links.tmpl
+        read_only: true
+        bind:
+          create_host_path: false
+  account-portal:
+    labels:
+      traefik.http.routers.forgejo-account.rule: Host(`git.${BASE_DOMAIN}`) && (Path(`/_account/sign-out`) || Path(`/_account/portal.js`) || Path(`/_account/portal.css`))
+      traefik.http.routers.forgejo-account.priority: "10000"
+      traefik.http.routers.forgejo-account.entrypoints: websecure
+      traefik.http.routers.forgejo-account.tls.certresolver: letsencrypt
+      traefik.http.routers.forgejo-account.service: account-portal

@@ -14,6 +14,7 @@ services:
       PORTAL_YJS_UPSTREAM: ${PORTAL_YJS_UPSTREAM:-http://texlyre-yjs:1234}
       PORTAL_OAUTH_CLIENT_ID_FILE: /run/portal-credentials/oauth-client-id
       PORTAL_OAUTH_CLIENT_SECRET_FILE: /run/portal-credentials/oauth-client-secret
+      PORTAL_LOCAL_KEY_SECRET_FILE: /run/portal-credentials/local-key-secret
       PORTAL_FORGEJO_ADMIN_TOKEN_FILE: /run/portal-credentials/forgejo-admin-token
     volumes:
       - portal-data:/data

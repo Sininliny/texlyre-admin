@@ -1,3 +1,4 @@
+import { usePortal } from '../../contexts/PortalContext';
 // src/components/profile/ProfileSettingsModal.tsx
 import type React from 'react';
 import { useEffect, useState } from 'react';
@@ -24,6 +25,7 @@ const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
 	initialTab = 'account',
 }) => {
 	const { user } = useAuth();
+	const portal = usePortal();
 	const [tab, setTab] = useState<ProfileSettingsTab>(initialTab);
 	const [isSubmitting, setIsSubmitting] = useState(false);
 	const [error, setError] = useState<string | null>(null);
@@ -71,7 +73,13 @@ const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
 				</div>
 			)}
 
-			{tab === 'account' ? (
+			{tab === 'account' && portal ? (
+				<p>
+					<a href={portal.links.account}>
+						{t('Manage profile and password in the account portal')}
+					</a>
+				</p>
+			) : tab === 'account' ? (
 				<ProfileAccountIdentitySection
 					isOpen={isOpen}
 					isSubmitting={isSubmitting}

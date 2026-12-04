@@ -46,6 +46,10 @@ export interface AuthContextType {
 }
 
 export interface User {
+	externalId?: string;
+	portalUsername?: string;
+	portalArchived?: boolean;
+	portalSecretMigration?: string;
 	id: string;
 	username: string;
 	name?: string;

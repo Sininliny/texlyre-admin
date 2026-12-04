@@ -1,3 +1,6 @@
+import { usePortal } from '../../contexts/PortalContext';
+import ImportAccount from '../auth/ImportAccount';
+import Modal from '../common/Modal';
 // src/components/profile/UserDropdown.tsx
 import type React from 'react';
 import { useRef, useState } from 'react';
@@ -35,13 +38,16 @@ const UserDropdown: React.FC<UserDropdownProps> = ({
 	onOpenUpgrade,
 	isGuest = false,
 }) => {
+	const portal = usePortal();
+	const [importOpen, setImportOpen] = useState(false);
 	const [isOpen, setIsOpen] = useState(false);
 	const buttonRef = useRef<HTMLButtonElement>(null);
 	const { isSupported, isLow, usageBytes, quotaBytes, usedRatio } =
 		useStorageQuota();
 	const showStorageSummary = !isGuest && isSupported && quotaBytes > 0;
 
-	const displayUsername = isGuest ? t('Guest User') : username;
+	const displayUsername =
+		portal?.displayName || (isGuest ? t('Guest User') : username);
 
 	return (
 		<div>
@@ -65,6 +71,42 @@ const UserDropdown: React.FC<UserDropdownProps> = ({
 				className='user-dropdown-menu'
 				onClose={() => setIsOpen(false)}
 			>
+				{portal && (
+					<>
+						<a className='ui-menu-item' href={portal.links.account}>
+							{t('Account')}
+						</a>
+						{portal.isAdmin && portal.links.admin && (
+							<a className='ui-menu-item' href={portal.links.admin}>
+								{t('Admin')}
+							</a>
+						)}
+						<a className='ui-menu-item' href={portal.links.forgejo}>
+							{t('Forgejo')}
+						</a>
+						<button
+							type='button'
+							className='ui-menu-item'
+							disabled={!portal.localKey}
+							onClick={() => {
+								setIsOpen(false);
+								portal.linkLocalAccount();
+							}}
+						>
+							{t('Link an existing account')}
+						</button>
+						<button
+							type='button'
+							className='ui-menu-item'
+							onClick={() => {
+								setIsOpen(false);
+								setImportOpen(true);
+							}}
+						>
+							{t('Import Account')}
+						</button>
+					</>
+				)}
 				{showStorageSummary && (
 					<button
 						type='button'
@@ -130,7 +172,9 @@ const UserDropdown: React.FC<UserDropdownProps> = ({
 							}}
 						>
 							<TrashIcon />
-							{t('Delete Account')}
+							{portal
+								? t('Remove my data from this browser')
+								: t('Delete Account')}
 						</button>
 					</>
 				)}
@@ -155,7 +199,8 @@ const UserDropdown: React.FC<UserDropdownProps> = ({
 					className='ui-menu-item'
 					onClick={() => {
 						setIsOpen(false);
-						onLogout();
+						if (portal) void portal.signOut();
+						else onLogout();
 					}}
 				>
 					{isGuest ? (
@@ -166,11 +211,23 @@ const UserDropdown: React.FC<UserDropdownProps> = ({
 					) : (
 						<>
 							<LogoutIcon />
-							<span>{t('Log out')}</span>
+							<span>{portal ? t('Sign out') : t('Log out')}</span>
 						</>
 					)}
 				</button>
 			</PositionedDropdown>
+			{portal && importOpen && (
+				<Modal
+					isOpen
+					title={t('Import Account')}
+					onClose={() => setImportOpen(false)}
+				>
+					<ImportAccount
+						onImportSuccess={() => setImportOpen(false)}
+						onSwitchToLogin={() => setImportOpen(false)}
+					/>
+				</Modal>
+			)}
 		</div>
 	);
 };

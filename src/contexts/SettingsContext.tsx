@@ -1,3 +1,8 @@
+import {
+	currentStorageUserId,
+	isManagedSetting,
+	managedSetting,
+} from '../services/PortalRuntime';
 // src/contexts/SettingsContext.tsx
 import type React from 'react';
 import {
@@ -133,7 +138,7 @@ export const SettingsProvider: React.FC<SettingsProviderProps> = ({
 	const isLocalStorageLoaded = useRef(false);
 
 	const getCurrentUserId = useCallback((): string | null => {
-		return localStorage.getItem('texlyre-current-user');
+		return currentStorageUserId();
 	}, []);
 
 	const getStorageKey = useCallback((): string => {
@@ -167,7 +172,9 @@ export const SettingsProvider: React.FC<SettingsProviderProps> = ({
 				const idx = prev.findIndex((s) => s.id === setting.id);
 				let valueToUse: unknown;
 
-				if (idx >= 0) {
+				if (isManagedSetting(setting.id)) {
+					valueToUse = managedSetting(setting.id);
+				} else if (idx >= 0) {
 					valueToUse = prev[idx].value;
 				} else {
 					valueToUse =
@@ -312,7 +319,8 @@ export const SettingsProvider: React.FC<SettingsProviderProps> = ({
 				setSettings((prev) => {
 					let changed = false;
 					const next = prev.map((setting) => {
-						if (setting.strictDefaultValue) return setting;
+						if (setting.strictDefaultValue || isManagedSetting(setting.id))
+							return setting;
 						const incoming = entries[setting.id];
 						if (incoming === undefined || isEqual(incoming, setting.value)) {
 							return setting;
@@ -362,7 +370,9 @@ export const SettingsProvider: React.FC<SettingsProviderProps> = ({
 				const result: Record<string, unknown> = {};
 				for (const id of ids) {
 					const existingSetting = settings.find((s) => s.id === id);
-					if (existingSetting?.value !== undefined) {
+					if (isManagedSetting(id)) {
+						result[id] = managedSetting(id);
+					} else if (existingSetting?.value !== undefined) {
 						result[id] = existingSetting.value;
 					} else if (storedSettings[id] !== undefined) {
 						result[id] = storedSettings[id];
@@ -377,6 +387,7 @@ export const SettingsProvider: React.FC<SettingsProviderProps> = ({
 	);
 
 	const updateSetting = (id: string, value: unknown) => {
+		if (isManagedSetting(id)) return;
 		setSettings((prev) =>
 			prev.map((s) => {
 				if (s.id !== id) return s;

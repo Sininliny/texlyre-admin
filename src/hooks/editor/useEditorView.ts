@@ -674,6 +674,7 @@ export const useEditorView = (
 		collabService.setUserInfo(projectId, `yjs_${documentId}`, {
 			id: user.id,
 			username: user.username,
+			portalUsername: user.portalUsername,
 			name: user.name,
 			color: user.color,
 			colorLight: user.colorLight,

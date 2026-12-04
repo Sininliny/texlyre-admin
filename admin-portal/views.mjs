@@ -20,6 +20,8 @@ const form = (action, csrf, body, attributes = '') =>
 const link = (href, label) => `<a href="${esc(href)}">${esc(label)}</a>`;
 
 export function layout(title, body, { user, origin = '', task = '' } = {}) {
+  const sites = user?.portalNavigation;
+  const apps = sites ? link(sites.editorOrigin + '/texlyre/', 'TeXlyre') + link(sites.forgejoOrigin + '/', 'Forgejo') : '';
   const nav = user
     ? link(origin + '/account', 'Account') + (user.is_admin ? link(origin + '/admin', 'Admin') : '')
     : '';
@@ -28,7 +30,7 @@ export function layout(title, body, { user, origin = '', task = '' } = {}) {
 <title>${esc(title)} · TeXlyre Accounts</title>
 <link rel="stylesheet" href="${origin ? '/_account' : ''}/portal.css">
 <script src="${origin ? '/_account' : ''}/portal.js" defer></script></head>
-<body data-task="${esc(task)}"><header><nav><a class="brand" href="${origin || '/'}">TeXlyre Accounts</a>${nav}</nav></header>
+<body data-task="${esc(task)}"><header><nav><a class="brand" href="${origin || '/'}">TeXlyre Accounts</a>${nav}${apps}</nav></header>
 <main><h1>${esc(title)}</h1>${body}</main></body></html>`;
 }
 
@@ -59,7 +61,7 @@ export function passwordPage(csrf, kind) {
 }
 
 export function account(user, csrf, config) {
-  return layout('Your account', `<div class="grid"><section class="panel">
+  return layout('Your account', `<p><a class="primary-link" href="${esc(config.editorOrigin + '/texlyre/')}">Open TeXlyre</a></p><div class="grid"><section class="panel">
     <h2>Profile</h2><p>Signed in as <strong>${esc(user.login)}</strong>.</p>
     ${form('/account', csrf, field('Display name', 'name', `maxlength="100" required value="${esc(user.full_name || user.login)}"`)
       + button('Save display name'))}
@@ -71,11 +73,11 @@ export function account(user, csrf, config) {
     <li>Open ${link(config.forgejoOrigin + '/user/settings/applications', 'Forgejo application settings')} and generate a personal access token.</li>
     <li>Give the token repository read/write and user read scopes.</li>
     <li>In TeXlyre’s Forgejo backup settings, enter <code>${esc(config.forgejoOrigin + '/api/v1')}</code> as the API endpoint and paste your token.</li>
-    <li>If TeXlyre asks to unlock encrypted secrets, enter your browser-local TeXlyre password.</li></ol>
+    </ol>
     </section><section class="panel"><h2>Session</h2>
     <p>Open ${link(config.editorOrigin + '/texlyre/', 'TeXlyre')} or ${link(config.forgejoOrigin + '/', 'Forgejo')}.</p>
-    ${form('/logout', csrf, button('Sign out of portal and editor', 'class="secondary"'))}
-    <p>On a shared device, also sign out from the Forgejo menu.</p></section></div>`, { user });
+    ${form('/logout', csrf, button('Sign out', 'class="secondary"'))}
+</section></div>`, { user });
 }
 
 const adminNav = activeTab => `<div class="tabs">
@@ -176,4 +178,10 @@ export function editorStart(config, target) {
 export function editorComplete(config) {
   return layout('Return to TeXlyre', '<section class="panel"><a href="/texlyre/">Open TeXlyre</a></section>',
     { origin: config.authOrigin, task: 'editor-complete' });
+}
+
+export function forgejoSignOut(config) {
+  return layout('Signing out', `<section class="panel"><p id="logout-status" role="status">Ending your Forgejo session…</p>
+    <p><a id="logout-destination" href="${esc(config.authOrigin + '/')}">Return to sign-in</a></p></section>`,
+    { origin: config.authOrigin, task: 'forgejo-sign-out' });
 }

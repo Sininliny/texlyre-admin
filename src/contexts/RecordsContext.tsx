@@ -1,3 +1,4 @@
+import { currentStorageUserId } from '../services/PortalRuntime';
 // src/contexts/RecordsContext.tsx
 import type React from 'react';
 import {
@@ -71,7 +72,7 @@ export const RecordsProvider: React.FC<RecordsProviderProps> = ({
 	const isLoaded = useRef(false);
 
 	const getCurrentUserId = useCallback((): string | null => {
-		return localStorage.getItem('texlyre-current-user');
+		return currentStorageUserId();
 	}, []);
 
 	const getStorageKey = useCallback((): string => {

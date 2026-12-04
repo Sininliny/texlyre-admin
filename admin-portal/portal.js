@@ -7,7 +7,7 @@ if (task === 'editor-start') {
   const link = document.querySelector('#editor-signin');
   if (link) {
     try {
-      sessionStorage.setItem(destinationKey, link.dataset.return + location.hash);
+      sessionStorage.setItem(destinationKey, link.dataset.return.includes('#') ? link.dataset.return : link.dataset.return + location.hash);
     } catch {
       // The editor can still open at its home page if storage is unavailable.
     }
@@ -53,3 +53,19 @@ document.querySelector('#copy-link')?.addEventListener('click', async () => {
     feedback.textContent = 'Select Copy to copy the link.';
   }
 });
+
+if (task === 'forgejo-sign-out') {
+  history.replaceState(null, '', location.pathname);
+  const destination = document.querySelector('#logout-destination').href;
+  void (async () => {
+    try {
+      // Forgejo 15 checks the origin of this same-origin POST.
+      const result = await fetch('/user/logout', { method: 'POST', cache: 'no-store' });
+      if (!result.ok) throw new Error('Forgejo sign-out failed');
+      location.replace(destination);
+    } catch {
+      document.querySelector('#logout-status').textContent =
+        'The portal and editor are signed out. Sign out from the Forgejo account menu.';
+    }
+  })();
+}

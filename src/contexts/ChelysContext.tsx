@@ -1,3 +1,4 @@
+import { portalConfig } from '../services/PortalRuntime';
 // src/contexts/ChelysContext.tsx
 import type React from 'react';
 import { type ReactNode, createContext, useEffect, useState } from 'react';
@@ -107,11 +108,11 @@ export const ChelysProvider: React.FC<ChelysProviderProps> = ({ children }) => {
 	);
 	const prfPasswordModalTitle = t('Connect Chelys');
 
-	const isEnrolled = !isGuestUser(user) && chelysService.isEnrolled(user);
+	const isEnrolled = !portalConfig() && !isGuestUser(user) && chelysService.isEnrolled(user);
 	// Readiness is user-scoped so a restored login cannot inherit the pre-auth
 	// `ready` state and prompt before its cached storage key has been restored.
 	const storageUnlockReady =
-		!user || isGuestUser(user) ? true : storageUnlockReadyUserId === user.id;
+		!user || portalConfig() || isGuestUser(user) ? true : storageUnlockReadyUserId === user.id;
 
 	useEffect(() => {
 		setAccountControlUser(
@@ -130,7 +131,7 @@ export const ChelysProvider: React.FC<ChelysProviderProps> = ({ children }) => {
 	}, [user]);
 
 	useEffect(() => {
-		if (!user || isGuestUser(user)) {
+		if (!user || portalConfig() || isGuestUser(user)) {
 			chelysAccountSyncService.stop();
 			setIsLoggedIn(false);
 			setStorageUnlocked(false);

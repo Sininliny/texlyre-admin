@@ -91,7 +91,7 @@ async function fixture(t) {
   const app = createPortal({
     authOrigin: origin, editorOrigin: editor, forgejoOrigin: 'https://git.example.test',
     yjsUpstream, clientId: 'fake-client', botUsername: 'portal-bot',
-    dataPath: join(folder, 'portal.sqlite'),
+    dataPath: join(folder, 'portal.sqlite'), localKeySecret: Buffer.alloc(32, 7),
   }, forgejo);
   const [web, gate, sync] = await Promise.all([app.web, app.gate, app.sync].map(listen));
   t.after(async () => {
@@ -109,11 +109,11 @@ async function fixture(t) {
       jar[audience === 'auth' ? '__Host-portal_session' : '__Host-texlyre_session'] = session.token;
     }
     const cookie = () => Object.entries(jar).map(([name, value]) => name + '=' + value).join('; ');
-    async function request(path, fields, from = host) {
+    async function request(path, fields, from = host, extraHeaders = {}) {
       const result = await requestHttp(web + path, {
         method: fields ? 'POST' : 'GET',
         headers: {
-          Host: new URL(host).host, Cookie: cookie(),
+          Host: new URL(host).host, Cookie: cookie(), ...extraHeaders,
           ...(fields ? { Origin: from, 'Content-Type': 'application/x-www-form-urlencoded' } : {}),
         },
       }, fields && new URLSearchParams({ csrf: jar['__Host-portal_csrf'] ?? '', ...fields }));
@@ -294,4 +294,56 @@ test('per-client sign-in rate limiting and explicit form origins', async t => {
   const limited = await guest.request('/oauth/start', {});
   assert.equal(limited.status, 429);
   assert.equal(limited.headers.get('retry-after'), '60');
+});
+
+test('editor identity is same-origin, uncached and stable, and logout revokes the family', async t => {
+  const { app, forgejo, browser } = await fixture(t);
+  const admin = forgejo.users.get('owner');
+  const login = browser(origin, admin);
+  const signedOut = browser(editor);
+  const missing = await signedOut.request('/_account/me');
+  assert.equal(missing.status, 401);
+  assert.equal(missing.headers.get('cache-control'), 'no-store');
+
+  const first = browser(editor, admin, 'editor');
+  const second = browser(editor, admin, 'editor');
+  const session1 = app.store.lookupSession('editor', first.jar['__Host-texlyre_session']);
+  const authSession = app.store.lookupSession('auth', login.jar['__Host-portal_session']);
+  app.store.query("UPDATE sessions SET family = ? WHERE token = ?").run(authSession.family, session1.token);
+
+  for (const site of ['same-site', 'cross-site', 'none']) {
+    assert.equal((await first.request('/_account/me', null, editor, { 'Sec-Fetch-Site': site })).status, 403);
+  }
+  const response = await first.request('/_account/me', null, editor, { 'Sec-Fetch-Site': 'same-origin' });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+  assert.equal(response.headers.get('access-control-allow-origin'), null);
+  const identity = await response.json();
+  assert.equal(identity.subject, '1');
+  assert.equal(identity.displayName, 'Owner');
+  assert.equal(identity.links.admin, origin + '/admin');
+  assert.match(identity.localKey, /^[A-Za-z0-9_-]{43}$/);
+  assert.equal(identity.localKey, (await (await second.request('/_account/me')).json()).localKey);
+
+  const member = { login: 'member', id: 8, active: true, is_admin: false };
+  forgejo.users.set(member.login, member);
+  const memberEditor = browser(editor, member, 'editor');
+  const memberIdentity = await (await memberEditor.request('/_account/me')).json();
+  assert(!('admin' in memberIdentity.links));
+  assert.notEqual(memberIdentity.localKey, identity.localKey);
+
+  assert.equal((await first.request('/_account/logout', {}, origin)).status, 403);
+  assert.equal((await first.request('/_account/me')).status, 200);
+  const logout = await first.request('/_account/logout', {});
+  assert.equal(logout.status, 204);
+  assert.match(logout.headers.get('set-cookie'), /__Host-texlyre_session=; Path=\/; Max-Age=0/);
+  const next = new URL(logout.headers.get('x-portal-sign-out'));
+  assert.equal(next.origin, 'https://git.example.test');
+  assert.equal(next.pathname, '/_account/sign-out');
+  const git = browser(next.origin);
+  assert.equal((await git.request(next.pathname + next.search)).status, 200);
+  assert.equal((await git.request(next.pathname + next.search)).status, 303);
+  assert.equal((await login.request('/account')).status, 303);
+  assert.equal((await first.request('/_account/me')).status, 401);
+  assert.equal((await second.request('/_account/me')).status, 200);
 });

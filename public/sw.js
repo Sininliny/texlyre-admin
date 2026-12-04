@@ -227,6 +227,9 @@ async function cacheWithExpiry(cacheName, request, response) {
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
 
+  // The account identity contains an in-memory encryption key and must stay off disk.
+  if (url.origin === self.location.origin && (url.pathname.startsWith('/_account/') || event.request.cache === 'no-store')) return;
+
   if (airgapExternalRequests && isBlockedByAirgap(event.request)) {
     event.respondWith(
       (async () => {
@@ -319,7 +322,8 @@ self.addEventListener('fetch', (event) => {
       try {
         const response = await networkFetch(event.request);
 
-        if (response.status === 200 && response.type !== 'error') {
+        if (response.status === 200 && response.type !== 'error' &&
+            event.request.cache !== 'no-store' && !response.headers.get('Cache-Control')?.includes('no-store')) {
           const responseClone = response.clone();
 
           event.waitUntil(
@@ -374,7 +378,7 @@ self.addEventListener('message', (event) => {
             event.data.urls.map(async (url) => {
               try {
                 const response = await networkFetch(url);
-                if (response.ok) {
+                if (response.ok && !response.headers.get('Cache-Control')?.includes('no-store')) {
                   await cache.put(url, response);
                   console.log('[ServiceWorker] Successfully cached via message:', url);
                 } else {

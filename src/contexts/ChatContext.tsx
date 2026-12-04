@@ -89,7 +89,9 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({
 
 			const message: ChatMessage = {
 				id: Date.now().toString() + Math.random().toString(36).substr(2, 9),
-				user: user.username,
+				user: user.portalUsername
+					? user.name || user.portalUsername
+					: user.username,
 				content: content.trim(),
 				timestamp: Date.now(),
 			};

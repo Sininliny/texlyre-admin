@@ -219,3 +219,13 @@ tbody tr:last-child th {
 ol {
 	padding-left: 1.2rem;
 }
+
+.primary-link {
+	display: inline-block;
+	border-radius: 0.35rem;
+	padding: 0.55rem 0.75rem;
+	background: var(--primary);
+	color: white;
+	font-weight: 650;
+	text-decoration: none;
+}

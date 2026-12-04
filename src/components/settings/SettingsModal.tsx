@@ -1,3 +1,4 @@
+import { isManagedSetting } from '../../services/PortalRuntime';
 // src/components/settings/SettingsModal.tsx
 import type React from 'react';
 import { useEffect, useState } from 'react';
@@ -335,7 +336,9 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
 						<h3>{renderTitle()}</h3>
 						<div className='ui-stack' data-gap='md'>
 							{settings.map((setting) => {
-								const disabled = !isDependencyMet(setting);
+								const managed = isManagedSetting(setting.id);
+								const disabled =
+									managed || setting.disabled || !isDependencyMet(setting);
 								const nested = shouldNestSetting(setting);
 
 								return (
@@ -348,6 +351,9 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
 											setting={{
 												...setting,
 												disabled,
+												disabledReason: managed
+													? t('Managed by the server administrator')
+													: setting.disabledReason,
 												value: getDisplayValue(setting),
 												label: searchQuery
 													? (highlightText(

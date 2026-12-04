@@ -28,6 +28,8 @@ export interface ExportOptions {
 	isSingleProjectExport?: boolean;
 }
 
+import { portalConfig } from './PortalRuntime';
+
 class AccountExportService {
 	private dataSerializer = new ProjectDataService();
 	private fileSystemManager = new WriteTargetService();
@@ -412,7 +414,7 @@ class AccountExportService {
 
 			await this.dataSerializer.deserializeToIndexedDB(unifiedData);
 
-			if (importedUser) {
+			if (importedUser && !portalConfig()) {
 				await this.authenticateImportedUser(importedUser);
 			}
 		} catch (error) {

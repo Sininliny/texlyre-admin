@@ -2,6 +2,7 @@
 import type React from 'react';
 import { type ReactNode, createContext, useEffect, useState } from 'react';
 
+import { portalConfig } from '../services/PortalRuntime';
 import { authService } from '../services/AuthService';
 import type { AuthContextType, User } from '../types/auth';
 import type {
@@ -88,7 +89,7 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
 
 	useEffect(() => {
 		const initAuth = async () => {
-			await authService.initialize();
+			if (!portalConfig()) await authService.initialize();
 			setUser(authService.getCurrentUser());
 			setIsInitializing(false);
 		};

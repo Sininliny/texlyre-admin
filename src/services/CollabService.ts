@@ -262,17 +262,19 @@ class CollabService {
 
 		if (container && 'provider' in container && container.provider?.awareness) {
 			const awareness = container.provider.awareness;
+			const username = user.portalUsername ?? user.username;
+			const name = user.portalUsername ? user.name || username : username;
 
 			awareness.setLocalStateField('user', {
 				id: user.id,
-				username: user.username,
-				name: user.username,
+				username,
+				name,
 				color: user.color,
 				colorLight: user.colorLight,
 			});
 
-			awareness.setLocalStateField('name', user.username);
-			awareness.setLocalStateField('username', user.username);
+			awareness.setLocalStateField('name', name);
+			awareness.setLocalStateField('username', username);
 
 			moduleLog.info('Set awareness fields for user:', user.username);
 		} else if (container && 'isOffline' in container) {

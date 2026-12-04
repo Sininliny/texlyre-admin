@@ -1,3 +1,4 @@
+import { currentStorageUserId } from './PortalRuntime';
 // src/services/LaTeXSourceMapService.ts
 import { createNamedLogger } from '@/logging';
 import type {
@@ -74,7 +75,7 @@ class LaTeXSourceMapService implements SourceMapService {
 	}
 
 	private isSourceMapEnabled(): boolean {
-		const userId = localStorage.getItem('texlyre-current-user');
+		const userId = currentStorageUserId();
 		const storageKey = userId
 			? `texlyre-user-${userId}-settings`
 			: 'texlyre-settings';
