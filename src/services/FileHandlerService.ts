@@ -388,6 +388,45 @@ class FileHandlerService {
 		}
 	}
 
+	async mirrorSyncedFile(
+		file: FileNode,
+		previous: FileNode | undefined,
+	): Promise<void> {
+		if (!this.workspace || file.launchHandle || this.isMirroringSuppressed)
+			return;
+		if (file.type === 'directory') {
+			await this.ensureDirectory(file);
+			return;
+		}
+
+		const target = this.resolveTarget(file);
+		if (!target) return;
+		try {
+			const diskTimestamp = await target.stat();
+			if (diskTimestamp !== null) {
+				const knownTimestamp =
+					this.baselines.get(file.id)?.disk ?? previous?.lastModified;
+				if (knownTimestamp === undefined || diskTimestamp > knownTimestamp)
+					return;
+			}
+			if (
+				file.isDeleted &&
+				previous?.type === 'file' &&
+				diskTimestamp !== null
+			) {
+				await this.removeFromDisk([file]);
+			} else if (
+				!file.documentId &&
+				this.shouldMirror(file) &&
+				file.content !== undefined
+			) {
+				await this.writeBack(file, file.content);
+			}
+		} catch (error) {
+			moduleLog.error(`Failed to mirror synced file ${file.path}:`, error);
+		}
+	}
+
 	private async ensureDirectory(file: FileNode): Promise<void> {
 		if (!this.workspace || file.isDeleted || isTemporaryFile(file.path)) return;
 

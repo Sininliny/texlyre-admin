@@ -16,10 +16,12 @@ import { createNamedLogger } from '@/logging';
 import { useAuth } from '../hooks/useAuth';
 import { useFileTree } from '../hooks/useFileTree';
 import { useSettings } from '../hooks/useSettings';
+import { useWebsocketFileSync } from '../hooks/useWebsocketFileSync';
 import { collabService } from '../services/CollabService';
 import { fileStorageEventEmitter } from '../services/FileStoreService';
 import { normalizeNotificationMode } from '../services/NotificationService';
 import { peerFileSyncService } from '../services/PeerFileSyncService';
+import { portalConfig } from '../services/PortalRuntime';
 import type {
 	FileSyncContextType,
 	FileSyncHoldSignal,
@@ -52,7 +54,30 @@ interface FileSyncProviderProps {
 	docUrl: YjsDocUrl;
 }
 
-export const FileSyncProvider: React.FC<FileSyncProviderProps> = ({
+export const FileSyncProvider: React.FC<FileSyncProviderProps> = (props) => {
+	const { getSetting } = useSettings();
+	if (
+		portalConfig() &&
+		getSetting('collab-provider-type')?.value === 'websocket'
+	) {
+		return <WebsocketFileSyncProvider {...props} />;
+	}
+	return <PeerFileSyncProvider {...props} />;
+};
+
+const WebsocketFileSyncProvider: React.FC<FileSyncProviderProps> = ({
+	children,
+	docUrl,
+}) => {
+	const sync = useWebsocketFileSync(docUrl);
+	return (
+		<PeerFileSyncContext.Provider value={sync}>
+			{children}
+		</PeerFileSyncContext.Provider>
+	);
+};
+
+const PeerFileSyncProvider: React.FC<FileSyncProviderProps> = ({
 	children,
 	docUrl,
 }) => {

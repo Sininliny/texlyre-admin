@@ -16,6 +16,53 @@ export { fileStorageEventEmitter } from './FileStoreOperations';
 export type { FileStorageChange } from './FileStoreOperations';
 
 class FileStoreService extends FileStoreOperations {
+	async reconcileProjectFiles<T extends { receive: FileNode[] }>(
+		projectId: string,
+		plan: (files: FileNode[]) => T,
+		isActive: () => boolean,
+	): Promise<T | undefined> {
+		if (!this.isConnectedToProject(projectId) || !isActive()) return;
+
+		const reconciliation = await this.guardWrite(async () => {
+			const tx = this.requireDb().transaction(this.FILES_STORE, 'readwrite');
+			const store = tx.objectStore(this.FILES_STORE);
+			const files: FileNode[] = await store.getAll();
+			if (!this.isConnectedToProject(projectId) || !isActive()) {
+				await tx.done;
+				return;
+			}
+
+			// Compare and apply in one transaction so a background sync cannot
+			// overwrite edits committed while a file list was being loaded.
+			const result = plan(files);
+			await Promise.all([
+				...result.receive.map((file) => store.put(file)),
+				tx.done,
+			]);
+
+			return {
+				result,
+				previous: new Map(files.map((file) => [file.id, file])),
+			};
+		});
+		if (!reconciliation) return;
+		const { result, previous } = reconciliation;
+
+		for (const file of result.receive) {
+			if (!this.isConnectedToProject(projectId) || !isActive()) return;
+			this.contentCache.delete(file.id);
+			await fileHandlerService.mirrorSyncedFile(file, previous.get(file.id));
+		}
+		if (
+			result.receive.length &&
+			this.isConnectedToProject(projectId) &&
+			isActive()
+		) {
+			fileStorageEventEmitter.emitChange();
+		}
+		return result;
+	}
+
 	async batchStoreFiles(
 		files: FileNode[],
 		options?: {
