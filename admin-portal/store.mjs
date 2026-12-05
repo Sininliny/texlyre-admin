@@ -5,6 +5,7 @@ export const minute = 60_000;
 export const day = 24 * 60 * minute;
 export const secret = () => randomBytes(32).toString('base64url');
 export const digest = value => createHash('sha256').update(value).digest('base64url');
+export const reusableInvite = 'invite-reusable';
 export const defaults = {
   mode: 'assisted',
   inviteDays: 7,
@@ -102,7 +103,7 @@ export function openStore(path) {
     query('DELETE FROM sessions WHERE expires <= ?').run(now);
     query('DELETE FROM exchanges WHERE expires <= ?').run(now);
     query('DELETE FROM audit WHERE time <= ?').run(now - 180 * day);
-    query("DELETE FROM links WHERE kind <> 'invite' AND expires <= ?").run(now);
+    query("DELETE FROM links WHERE kind NOT IN ('invite', ?) AND expires <= ?").run(reusableInvite, now);
   }
   return { db, query, transaction, settings, audit, issue, exchange, redeem, session, lookupSession, clean };
 }

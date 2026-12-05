@@ -33,7 +33,7 @@ if (task === 'forward') document.querySelector('form[data-forward]')?.requestSub
 
 if (task === 'link') {
   const form = document.querySelector('form[data-link]');
-  const token = location.hash.slice(1);
+  const token = location.hash.slice(1) || form.elements.token.value;
   if (/^[A-Za-z0-9_-]{43}$/.test(token)) {
     form.elements.token.value = token;
     history.replaceState(null, '', location.pathname);
@@ -43,7 +43,7 @@ if (task === 'link') {
 }
 
 document.querySelector('#copy-link')?.addEventListener('click', async () => {
-  const input = document.querySelector('#one-time-link');
+  const input = document.querySelector('#issued-link');
   const feedback = document.querySelector('#copy-feedback');
   try {
     await navigator.clipboard.writeText(input.value);

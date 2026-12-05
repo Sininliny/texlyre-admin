@@ -5,6 +5,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { PortalError } from './forgejo.mjs';
 import { createPortal } from './server.mjs';
 import { day, digest, secret } from './store.mjs';
 
@@ -235,6 +236,7 @@ test('registration modes, single-use invites and setup links, and role boundarie
   assert(forgejo.teams.has('pending'));
 
   await updateSettings('open');
+  assert.match(await (await guest.request('/')).text(), /href="\/signup"/);
   assert.equal((await guest.request('/signup', { ...signup, username: 'openuser' })).status, 303);
   assert.equal(forgejo.users.get('openuser').prohibit_login, false);
   const member = browser(origin, forgejo.users.get('openuser'));
@@ -244,6 +246,92 @@ test('registration modes, single-use invites and setup links, and role boundarie
   assert.equal((await member.request('/admin/settings', { mode: 'assisted' })).status, 403);
   await updateSettings('assisted');
   assert.equal((await guest.request('/signup')).status, 404);
+  assert.equal((await guest.request('/signup', { ...signup, username: 'closeduser' })).status, 404);
+  assert.doesNotMatch(await (await guest.request('/')).text(), /href="\/signup"/);
+});
+
+test('one reusable invitation creates multiple members while public registration is closed', async t => {
+  const { app, forgejo, browser } = await fixture(t);
+  const admin = browser(origin, forgejo.users.get('owner'));
+  const first = browser();
+  const second = browser();
+  await admin.request('/admin/invites');
+  const firstPage = await first.request('/join');
+  assert.match(await firstPage.text(), /name="username"[^>]+required/);
+  await second.request('/join');
+  assert.equal((await first.request('/admin/invites/reusable', { days: '7' })).status, 401);
+
+  const issue = async () => {
+    const response = await admin.request('/admin/invites/reusable', { days: '7', role: 'admin', username: 'preset' });
+    assert.equal(response.status, 200);
+    return tokenFrom(await response.text(), 'join');
+  };
+  const token = await issue();
+  const alias = digest(token);
+  assert.match(await (await admin.request('/admin/invites')).text(), /Reusable/);
+  assert.equal((await first.request('/signup')).status, 404);
+  assert.equal((await first.request('/join', { ...signup, token: '' })).status, 410);
+  assert.equal((await first.request('/invite', { ...signup, token })).status, 410);
+
+  const invalid = await first.request('/join', { ...signup, token, password: 'short' });
+  assert.equal(invalid.status, 400);
+  const retryPage = await invalid.text();
+  assert.match(retryPage, /Use at least 10 characters/);
+  assert(retryPage.includes(`name="token" value="${token}"`));
+  assert(retryPage.includes('value="student"'));
+  assert(!retryPage.includes('value="short"'));
+
+  const firstPassword = 'first user passphrase';
+  const secondPassword = 'second user passphrase';
+  const created = await Promise.all([
+    first.request('/join', { token, username: 'member-one', password: firstPassword }),
+    second.request('/join', { ...signup, token, username: 'member-two', password: secondPassword }),
+  ]);
+  assert.deepEqual(created.map(response => response.status), [303, 303]);
+  for (const [name, password] of [['member-one', firstPassword], ['member-two', secondPassword]]) {
+    const account = forgejo.users.get(name);
+    assert.equal(account.password, password);
+    assert.equal(account.prohibit_login, false);
+    assert.equal(account.is_admin, false);
+    assert(forgejo.teams.has(name));
+  }
+  assert.equal((await second.request('/join', { ...signup, username: 'member-one', token })).status, 409);
+  assert.equal(forgejo.users.get('member-one').full_name, 'member-one');
+  assert.equal(forgejo.users.get('member-one').password, firstPassword);
+  assert.equal(app.store.query('SELECT used_by FROM links WHERE token = ?').get(alias).used_by, null);
+  assert.equal(app.store.query("SELECT COUNT(*) AS count FROM audit WHERE action = 'Joined with reusable invitation'").get().count, 2);
+
+  const member = browser(origin, forgejo.users.get('member-one'));
+  await member.request('/account');
+  assert.equal((await member.request('/admin/invites/reusable', { days: '7' })).status, 403);
+  assert.equal((await admin.request('/admin/invites/revoke', { id: alias })).status, 303);
+  assert.equal((await second.request('/join', { ...signup, token })).status, 410);
+  assert.equal((await member.request('/account')).status, 200);
+  const expired = await issue();
+  app.store.query('UPDATE links SET expires = 0 WHERE token = ?').run(digest(expired));
+  app.store.clean();
+  assert.match(await (await admin.request('/admin/invites')).text(), /Expired/);
+  assert.equal((await first.request('/join', { ...signup, token: expired })).status, 410);
+});
+
+test('a shared link cannot resume an unfinished registration from another browser', async t => {
+  const { forgejo, browser } = await fixture(t);
+  const admin = browser(origin, forgejo.users.get('owner'));
+  await admin.request('/admin/invites');
+  const issue = await admin.request('/admin/invites/reusable', { days: '7' });
+  const token = tokenFrom(await issue.text(), 'join');
+  const first = browser();
+  const second = browser();
+  await first.request('/join');
+  await second.request('/join');
+  const addTeam = forgejo.addTeam;
+  forgejo.addTeam = async () => { throw new PortalError(409, 'Set up the requested team.'); };
+  assert.equal((await first.request('/join', { ...signup, token })).status, 409);
+  assert.equal(forgejo.users.get(signup.username).prohibit_login, true);
+  forgejo.addTeam = addTeam;
+  assert.equal((await second.request('/join', { ...signup, token, password: 'a different passphrase' })).status, 409);
+  assert.equal((await first.request('/join', { ...signup, token })).status, 303);
+  assert.equal(forgejo.users.get(signup.username).password, signup.password);
 });
 
 test('admin safeguards, password reset and CSRF, revocation and repository choices', async t => {

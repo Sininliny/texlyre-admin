@@ -1,6 +1,6 @@
 # TeXlyre Accounts
 
-Single-instance account portal, editor gate and WebSocket proxy for TeXlyre 0.14.1, Traefik 3.7 and Forgejo 15. Forgejo owns accounts and passwords. The portal uses Forgejo OAuth/OIDC with PKCE and keeps registration state, hashed one-time links, sessions and 180 days of portal audit events in SQLite. Members change their password in the native Forgejo screen linked from **Account**. The editor and the sync handshake use the same host-only session. The portal rechecks Forgejo access and closes already-open sync sockets when the session is revoked or becomes invalid. Forgejo Git and API routes keep their normal authentication.
+Single-instance account portal, editor gate and WebSocket proxy for TeXlyre 0.14.1, Traefik 3.7 and Forgejo 15. Forgejo owns accounts and passwords. The portal uses Forgejo OAuth/OIDC with PKCE and keeps registration state, link digests, sessions and 180 days of portal audit events in SQLite. Members change their password in the native Forgejo screen linked from **Account**. The editor and the sync handshake use the same host-only session. The portal rechecks Forgejo access and closes already-open sync sockets when the session is revoked or becomes invalid. Forgejo Git and API routes keep their normal authentication.
 
 See [Admin guide](ADMIN.md) for daily use and [Test report](TEST-REPORT.md) for current verification. Run the local regression suite with Node 24 using `node --test admin-portal/portal.test.mjs` from the checkout. The production image has no npm dependencies.
 
@@ -29,7 +29,7 @@ The portal image needs one named volume and uses the existing Traefik network. R
 | `/opt/texlyre/portal-credentials/local-key-secret` | 32 raw random bytes used by the portal to derive local encryption keys |
 | Operator's vault | Dedicated Forgejo bot password and operator SSH key |
 
-The portal creates random browser sessions and stores their hashes in the named volume. It stores one-time link digests there as well. Invite, setup and reset links carry the one-time token in the URL fragment and the browser clears it from the address after capturing it for the form. Treat copies of these links like passwords. A user's chosen password goes to Forgejo over HTTPS. The existing `YJS_TOKEN` and `FORGEJO_SECRET_KEY` stay in the server configuration.
+The portal creates random browser sessions and stores their hashes in the named volume. It stores link digests there as well. Invite, setup and reset links carry the token in the URL fragment and the browser clears it from the address after capturing it for the form. Reusable invites stay valid until expiry or revocation and create regular members. A user's chosen password goes to Forgejo over HTTPS. The existing `YJS_TOKEN` and `FORGEJO_SECRET_KEY` stay in the server configuration.
 
 The sync secret remains in the existing path. Rotation is an operator procedure. Rotate `YJS_TOKEN` on the host, update the corresponding `TEXLYRE_USERDATA` endpoint, increment the userdata version and list the changed sync configuration keys in `forceUpdate`. Apply Compose and rerun browser sync and reconnect tests.
 

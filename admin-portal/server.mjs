@@ -5,7 +5,7 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { accountService, active, displayName, integer, linkState, modes, role, username } from './accounts.mjs';
 import { forgejoClient, humanError, PortalError } from './forgejo.mjs';
-import { day, digest, isToken, minute, openStore, secret } from './store.mjs';
+import { day, digest, isToken, minute, openStore, reusableInvite, secret } from './store.mjs';
 import * as view from './views.mjs';
 import { syncServer } from './websocket.mjs';
 
@@ -221,6 +221,7 @@ export function createPortal(config, forgejo = forgejoClient(config)) {
   async function onAuth(req, res, url) {
     const { pathname } = url;
     const nextEditor = url.searchParams.get('next') === 'editor';
+    const inviteKind = pathname === '/join' ? reusableInvite : pathname === '/invite' ? 'invite' : null;
     if (req.method === 'GET' && pathname === '/oauth/callback') {
       const cookie = getCookie(req, csrfCookie);
       const flow = isToken(cookie) && store.redeem('oauth', url.searchParams.get('state'), digest(cookie));
@@ -252,7 +253,8 @@ export function createPortal(config, forgejo = forgejoClient(config)) {
 
     const settings = store.settings();
     if (req.method === 'POST') {
-      if (['/signup', '/invite', '/password', '/oauth/start'].includes(pathname)) enforceLimit(req, pathname);
+      if (pathname === '/signup' || inviteKind) enforceLimit(req, 'registration');
+      if (pathname === '/password' || pathname === '/oauth/start') enforceLimit(req, pathname);
       const form = await parseForm(req, config.authOrigin);
       const csrf = verifiedCsrf(req, form);
 
@@ -266,9 +268,20 @@ export function createPortal(config, forgejo = forgejoClient(config)) {
         });
         return redirect(res, destination.href);
       }
-      if (pathname === '/signup' || pathname === '/invite') {
-        const token = pathname === '/invite' ? form.get('token') || '-' : null;
-        const pending = await accounts.mutate(() => accounts.provision(form, digest(csrf), token));
+      if (pathname === '/signup' || inviteKind) {
+        let pending;
+        try {
+          pending = await accounts.mutate(() => accounts.provision(form, digest(csrf), inviteKind));
+        } catch (error) {
+          if (inviteKind !== reusableInvite || !(error instanceof PortalError) || ![400, 409].includes(error.status)) {
+            throw error;
+          }
+          return html(res, view.signup(csrf, settings.mode, {
+            action: pathname,
+            values: form,
+            error: error.message,
+          }), error.status);
+        }
         const destination = form.get('next') === 'editor' ? '/?next=editor' : '/';
         return pending
           ? html(res, view.message('Waiting for approval', 'Your account will be available after an administrator approves it.', destination))
@@ -305,9 +318,9 @@ export function createPortal(config, forgejo = forgejoClient(config)) {
     }
     if (pathname === '/signup') {
       if (settings.mode === 'assisted') throw new PortalError(404, 'Public registration is closed.');
-      return html(res, view.signup(csrf, settings.mode, false, nextEditor));
+      return html(res, view.signup(csrf, settings.mode, { editor: nextEditor }));
     }
-    if (pathname === '/invite') return html(res, view.signup(csrf, settings.mode, true));
+    if (inviteKind) return html(res, view.signup(csrf, settings.mode, { action: pathname }));
     if (pathname === '/setup' || pathname === '/reset') return html(res, view.passwordPage(csrf, pathname.slice(1)));
 
     const session = store.lookupSession('auth', getCookie(req, authCookie));
@@ -334,8 +347,8 @@ export function createPortal(config, forgejo = forgejoClient(config)) {
       return html(res, view.users(user, csrf, records, search));
     }
     if (pathname === '/admin/invites') {
-      const records = query("SELECT * FROM links WHERE kind = 'invite' ORDER BY created DESC").all();
-      return html(res, view.invites(user, csrf, records, settings.inviteDays));
+      const records = query("SELECT * FROM links WHERE kind IN ('invite', ?) ORDER BY created DESC").all(reusableInvite);
+      return html(res, view.invites(user, csrf, records, settings));
     }
     if (pathname === '/admin/settings') return html(res, view.settingsPage(user, csrf, settings));
     if (pathname === '/admin/audit') {
@@ -358,24 +371,30 @@ export function createPortal(config, forgejo = forgejoClient(config)) {
       return html(res, view.issued(user, kind === 'setup' ? 'Set-password link' : 'Password-reset link',
         config.authOrigin + '/' + kind + '#' + token, '/admin'));
     }
-    if (path === '/admin/invites') {
-      const name = form.get('username')?.trim() ? username(form.get('username')) : null;
+    if (path === '/admin/invites' || path === '/admin/invites/reusable') {
+      const reusable = path === '/admin/invites/reusable';
+      const name = !reusable && form.get('username')?.trim() ? username(form.get('username')) : null;
       const days = integer(form.get('days'), 'Invite lifetime', 1, 90);
       if (name && await forgejo.user(name)) throw new PortalError(409, 'That username is unavailable.');
       const token = store.transaction(() => {
-        const result = store.issue('invite', { username: name, role: role(form.get('role')) }, days * day);
-        store.audit(user.login, 'Created invitation', name ?? '');
+        const result = store.issue(reusable ? reusableInvite : 'invite', {
+          username: name, role: reusable ? 'member' : role(form.get('role')),
+        }, days * day);
+        if (reusable) store.audit(user.login, 'Created reusable invitation', digest(result).slice(0, 8));
+        else store.audit(user.login, 'Created invitation', name ?? '');
         return result;
       });
+      if (reusable) return html(res, view.issued(user, 'Reusable invitation',
+        config.authOrigin + '/join#' + token, '/admin/invites', { reference: digest(token).slice(0, 8) }));
       return html(res, view.issued(user, 'Invite link', config.authOrigin + '/invite#' + token, '/admin/invites'));
     }
     if (path === '/admin/invites/revoke') {
       const id = form.get('id');
-      const entry = isToken(id) && query("SELECT * FROM links WHERE kind = 'invite' AND token = ?").get(id);
-      if (!entry || linkState(entry) !== 'Unused') throw new PortalError(409, 'This invitation is no longer unused.');
+      const entry = isToken(id) && query("SELECT * FROM links WHERE kind IN ('invite', ?) AND token = ?").get(reusableInvite, id);
+      if (!entry || linkState(entry) !== 'Unused') throw new PortalError(409, 'This invitation is no longer active.');
       store.transaction(() => {
         query('UPDATE links SET revoked = ? WHERE token = ?').run(Date.now(), id);
-        store.audit(user.login, 'Revoked invitation', entry.username ?? '');
+        store.audit(user.login, 'Revoked invitation', entry.kind === reusableInvite ? id.slice(0, 8) : (entry.username ?? ''));
       });
       return redirect(res, '/admin/invites');
     }

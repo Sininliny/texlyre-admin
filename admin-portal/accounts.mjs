@@ -1,10 +1,10 @@
 import { PortalError } from './forgejo.mjs';
-import { day, digest, isToken, secret } from './store.mjs';
+import { day, digest, isToken, reusableInvite, secret } from './store.mjs';
 
 export const modes = {
-  assisted: 'Assisted only',
+  assisted: 'Closed',
   approval: 'Open with approval',
-  open: 'Open',
+  open: 'Open without approval',
 };
 
 export function username(value) {
@@ -83,7 +83,11 @@ export function accountService(store, forgejo, config) {
     const link = isToken(token)
       ? query('SELECT * FROM links WHERE token = ? AND kind = ?').get(digest(token), kind)
       : null;
-    if (!link || linkState(link) !== 'Unused') throw new PortalError(410, 'This link is invalid, expired or already used.');
+    if (!link || linkState(link) !== 'Unused') {
+      throw new PortalError(410, kind === reusableInvite
+        ? 'This invitation is invalid, expired or revoked.'
+        : 'This link is invalid, expired or already used.');
+    }
     return link;
   }
 
@@ -93,7 +97,8 @@ export function accountService(store, forgejo, config) {
 
   async function stage(form, proof, mode, newRole) {
     const name = username(form.get('username'));
-    const fullName = displayName(form.get('name'));
+    const chosenName = form.get('name')?.trim();
+    const fullName = displayName(chosenName || (mode === reusableInvite ? name : ''));
     const suppliedEmail = email(form.get('email'));
     if (name === config.botUsername) throw new PortalError(409, 'That username is unavailable.');
     let row = query('SELECT * FROM registrations WHERE username = ?').get(name);
@@ -125,23 +130,27 @@ export function accountService(store, forgejo, config) {
     return { account, row, fullName };
   }
 
-  async function provision(form, browserProof, inviteToken) {
-    const link = inviteToken ? findLink(inviteToken, 'invite') : null;
-    const mode = link ? 'invite' : store.settings().mode;
+  async function provision(form, browserProof, inviteKind) {
+    const link = inviteKind ? findLink(form.get('token'), inviteKind) : null;
+    const mode = link?.kind ?? store.settings().mode;
+    const reusable = mode === reusableInvite;
     if (mode === 'assisted') throw new PortalError(404, 'Public registration is closed.');
     if (link?.username) form.set('username', link.username);
     const chosenPassword = password(form.get('password'));
-    const { account, row, fullName } = await stage(form, link?.token ?? browserProof, mode, link?.role ?? 'member');
+    // Sharing a reusable invitation must not share ownership of an unfinished registration.
+    const proof = reusable ? digest(link.token + ':' + browserProof) : (link?.token ?? browserProof);
+    const { account, row, fullName } = await stage(form, proof, mode, reusable ? 'member' : (link?.role ?? 'member'));
     if (mode !== 'approval') await forgejo.addTeam(account.login, store.settings());
     await forgejo.update(account, {
       active: true, prohibit_login: mode === 'approval', admin: mode !== 'approval' && row.role === 'admin',
       must_change_password: false, password: chosenPassword, full_name: fullName,
     });
     store.transaction(() => {
-      if (link) finishLink(link, account.login);
+      if (link && !reusable) finishLink(link, account.login);
       if (mode === 'approval') query("UPDATE registrations SET mode = 'pending' WHERE subject = ?").run(account.id);
       else query('DELETE FROM registrations WHERE subject = ?').run(account.id);
-      store.audit(account.login, mode === 'approval' ? 'Signed up and awaiting approval' : 'Account registered');
+      if (reusable) store.audit(account.login, 'Joined with reusable invitation', link.token.slice(0, 8));
+      else store.audit(account.login, mode === 'approval' ? 'Signed up and awaiting approval' : 'Account registered');
     });
     return mode === 'approval';
   }

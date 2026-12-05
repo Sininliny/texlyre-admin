@@ -1,4 +1,5 @@
 import { availableActions, linkState, modes } from './accounts.mjs';
+import { reusableInvite } from './store.mjs';
 
 export const esc = value => String(value ?? '').replace(/[&<>"']/g, char =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
@@ -12,9 +13,13 @@ const field = (label, name, attrs = '') =>
 const button = (label, extra = '') => `<button ${extra}>${label}</button>`;
 const roleSelect = '<label>Role<select name="role"><option value="member">Member</option><option value="admin">Admin</option></select></label>';
 const passwordField = field('Password', 'password', 'type="password" minlength="10" maxlength="255" autocomplete="new-password" required');
-const profileFields = required => field('Username', 'username', `autocomplete="username" maxlength="40" ${required ? 'required' : ''}`)
-  + field('Display name', 'name', 'autocomplete="name" maxlength="100" required')
-  + field('Email (optional)', 'email', 'type="email" autocomplete="email" maxlength="254"');
+function profileFields(required, values, nameRequired = true) {
+  const value = name => values ? `value="${esc(values.get(name))}"` : '';
+  return field('Username', 'username', `autocomplete="username" maxlength="40" ${value('username')} ${required ? 'required' : ''}`)
+    + field(nameRequired ? 'Display name' : 'Display name (optional)', 'name',
+      `autocomplete="name" maxlength="100" ${value('name')} ${nameRequired ? 'required' : ''}`)
+    + field('Email (optional)', 'email', `type="email" autocomplete="email" maxlength="254" ${value('email')}`);
+}
 const form = (action, csrf, body, attributes = '') =>
   `<form method="post" action="${action}" ${attributes}>${hidden('csrf', csrf)}${body}</form>`;
 const link = (href, label) => `<a href="${esc(href)}">${esc(label)}</a>`;
@@ -43,13 +48,17 @@ export function signIn(csrf, mode, editor) {
     </section>`);
 }
 
-export function signup(csrf, mode, invite = false, editor = false) {
-  return layout(invite ? 'Accept an invitation' : 'Create an account', `<section class="panel">
-    ${invite ? '<p>If your invitation already specifies a username, you may leave that field blank.</p>' : ''}
+export function signup(csrf, mode, { action = '/signup', editor = false, values, error } = {}) {
+  const invite = action !== '/signup';
+  return layout(action === '/invite' ? 'Accept an invitation' : 'Create an account', `<section class="panel">
+    ${error ? `<p role="alert">${esc(error)}</p>` : ''}
+    ${action === '/join' ? '<p>Choose your username and password. You’ll use them to sign in to TeXlyre and Forgejo.</p>' : ''}
+    ${action === '/invite' ? '<p>If your invitation already specifies a username, you may leave that field blank.</p>' : ''}
     ${mode === 'approval' && !invite ? '<p>An administrator will review your request before you can sign in.</p>' : ''}
-    ${form(invite ? '/invite' : '/signup', csrf,
-      (invite ? hidden('token', '') : hidden('next', editor ? 'editor' : '')) + profileFields(!invite) + passwordField
-      + '<small>Use at least 10 characters.</small>' + button(invite ? 'Accept invitation' : 'Sign up'),
+    ${form(action, csrf,
+      (invite ? hidden('token', values?.get('token') ?? '') : hidden('next', editor ? 'editor' : ''))
+      + profileFields(action !== '/invite', values, action !== '/join') + passwordField
+      + '<small>Use at least 10 characters.</small>' + button(action === '/invite' ? 'Accept invitation' : 'Create account'),
       invite ? 'data-link' : '')}</section>`, { task: invite ? 'link' : '' });
 }
 
@@ -117,27 +126,35 @@ export function users(actor, csrf, records, search) {
     <tbody>${rows || '<tr><td colspan="6">No users found.</td></tr>'}</tbody></table></div>`, { user: actor });
 }
 
-export function invites(user, csrf, records, defaultDays) {
+export function invites(user, csrf, records, settings) {
+  const expiry = field('Expires in days', 'days', `type="number" min="1" max="90" value="${settings.inviteDays}" required`);
   const rows = records.map(entry => {
     const status = linkState(entry);
-    return `<tr><td>${esc(entry.username || 'Any')}</td><td>${esc(entry.role)}</td><td>${esc(status)}</td>
+    const reusable = entry.kind === reusableInvite;
+    return `<tr><th scope="row">${reusable ? 'Reusable' : 'One-time'}<small>${esc(entry.token.slice(0, 8))}</small></th>
+      <td>${esc(entry.username || 'Chosen by recipient')}</td><td>${esc(entry.role)}</td>
+      <td>${esc(reusable && status === 'Unused' ? 'Active' : status)}</td>
       <td>${date(entry.expires)}</td><td>${status === 'Unused' ? form('/admin/invites/revoke', csrf,
         hidden('id', entry.token) + button('Revoke', 'class="secondary"')) : ''}</td></tr>`;
   }).join('');
   return layout('Invitations', `${adminNav('Invites')}
-    <section class="panel"><h2>Create invitation</h2>${form('/admin/invites', csrf,
-      field('Preset username (optional)', 'username', 'maxlength="40"') + roleSelect
-      + field('Expires in days', 'days', `type="number" min="1" max="90" value="${defaultDays}" required`)
-      + button('Create invite link'))}</section>
-    <div class="table-wrap"><table><thead><tr><th>Username</th><th>Role</th><th>Status</th><th>Expires</th><th>Action</th></tr></thead>
-    <tbody>${rows || '<tr><td colspan="5">No invitations yet.</td></tr>'}</tbody></table></div>`, { user });
+    <section class="panel"><h2>Create a reusable invite link</h2>
+    <p>Share one link with multiple people. Each person chooses their own username and password and joins as a member.</p>
+    ${form('/admin/invites/reusable', csrf, expiry + button('Create reusable invite link'))}
+    </section>
+    <section class="panel compact"><details><summary>Create a one-time invitation</summary>
+    ${form('/admin/invites', csrf, field('Preset username (optional)', 'username', 'maxlength="40"') + roleSelect
+      + expiry + button('Create one-time invite link'))}</details></section>
+    <div class="table-wrap"><table><thead><tr><th>Invitation</th><th>Username</th><th>Role</th><th>Status</th><th>Expires</th><th>Action</th></tr></thead>
+    <tbody>${rows || '<tr><td colspan="6">No invitations yet.</td></tr>'}</tbody></table></div>`, { user });
 }
 
 export function settingsPage(user, csrf, settings) {
   const options = Object.entries(modes).map(([key, label]) =>
     `<option value="${key}" ${key === settings.mode ? 'selected' : ''}>${label}</option>`).join('');
   return layout('Settings', `${adminNav('Settings')}<section class="panel">
-    ${form('/admin/settings', csrf, `<label>Registration mode<select name="mode">${options}</select></label>`
+    ${form('/admin/settings', csrf, `<label>Public registration<select name="mode">${options}</select></label>
+      <small>When closed, people can still register through a valid invitation. Open without approval gives new members access immediately.</small>`
       + field('Default invite lifetime (days)', 'inviteDays', `type="number" min="1" max="90" value="${settings.inviteDays}" required`)
       + field('Session lifetime for new sessions (days)', 'sessionDays', `type="number" min="1" max="90" value="${settings.sessionDays}" required`)
       + field('Forgejo organization', 'organization', `value="${esc(settings.organization)}" maxlength="40" required`)
@@ -154,9 +171,11 @@ export function auditPage(user, records, page) {
     ${records.length > 100 ? link('/admin/audit?page=' + (page + 2), 'Older') : ''}</div>`, { user });
 }
 
-export function issued(user, title, url, back) {
-  return layout(title, `<section class="panel"><p>Copy this link and send it directly to the intended recipient.</p>
-    <label>One-time link<input id="one-time-link" value="${esc(url)}" readonly></label>
+export function issued(user, title, url, back, { reference } = {}) {
+  return layout(title, `<section class="panel">
+    ${reference ? `<p>This link can be used until it expires or you revoke invitation <strong>${esc(reference)}</strong>.</p>`
+      : '<p>Copy this link and send it directly to the intended recipient.</p>'}
+    <label>${reference ? 'Reusable invite link' : 'One-time link'}<input id="issued-link" value="${esc(url)}" readonly></label>
     ${button('Copy link', 'type="button" id="copy-link"')}<span id="copy-feedback" role="status"></span>
     <p>${link(back, 'Done')}</p></section>`, { user });
 }
