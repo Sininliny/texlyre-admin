@@ -90,7 +90,7 @@ export function account(user, csrf, config) {
 }
 
 const adminNav = activeTab => `<div class="tabs">
-  ${[['/admin', 'Users'], ['/admin/invites', 'Invites'], ['/admin/settings', 'Settings'], ['/admin/audit', 'Audit log']]
+  ${[['/admin', 'Users'], ['/admin/invites', 'Invites'], ['/admin/projects', 'Project access'], ['/admin/settings', 'Settings'], ['/admin/audit', 'Audit log']]
     .map(([href, label]) => `<a href="${href}" ${label === activeTab ? 'aria-current="page"' : ''}>${label}</a>`).join('')}
   </div>`;
 const actions = {
@@ -159,6 +159,17 @@ export function settingsPage(user, csrf, settings) {
       + field('Session lifetime for new sessions (days)', 'sessionDays', `type="number" min="1" max="90" value="${settings.sessionDays}" required`)
       + field('Forgejo organization', 'organization', `value="${esc(settings.organization)}" maxlength="40" required`)
       + field('Forgejo team', 'team', `value="${esc(settings.team)}" maxlength="100" required`) + button('Save settings'))}</section>`, { user });
+}
+
+export function projectsPage(user, csrf) {
+  return layout('Project access', `${adminNav('Project access')}<section class="panel">
+    <h2>Assign the owner of an existing project</h2>
+    <p>Verify the owner before assigning access. The old project URL will open only for the owner and people who accept a new share link.</p>
+    ${form('/admin/projects', csrf,
+      field('Existing project ID', 'project', 'maxlength="36" required')
+      + field('Project name', 'name', 'maxlength="160" required')
+      + field('Owner’s Forgejo username', 'owner', 'maxlength="40" required')
+      + button('Assign owner'))}</section>`, { user });
 }
 
 export function auditPage(user, records, page) {

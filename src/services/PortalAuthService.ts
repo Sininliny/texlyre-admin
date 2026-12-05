@@ -1,5 +1,6 @@
 import type { User } from '../types/auth';
 import { authService } from './AuthService';
+import { setPortalProjectSupport } from './PortalProjects';
 import {
 	type PortalConfig,
 	type PortalIdentity,
@@ -24,8 +25,15 @@ const readSecrets = (id: string): CipherEntry[] =>
 
 export function remember(profile: PortalProfile, userId: string) {
 	// Explicit projection keeps the transient password out of browser storage.
-	const { subject, username, displayName, isAdmin, sessionExpires, links } =
-		profile;
+	const {
+		subject,
+		username,
+		displayName,
+		isAdmin,
+		sessionExpires,
+		links,
+		projectAccess,
+	} = profile;
 	localStorage.setItem(
 		rememberedKey,
 		JSON.stringify({
@@ -36,6 +44,7 @@ export function remember(profile: PortalProfile, userId: string) {
 				isAdmin,
 				sessionExpires,
 				links,
+				projectAccess,
 			},
 			userId,
 		}),
@@ -51,6 +60,7 @@ export function remembered(): Remembered | null {
 }
 
 export function forgetPortalSession() {
+	setPortalProjectSupport(false);
 	localStorage.removeItem(rememberedKey);
 	authService.activatePortalUser(null);
 }
@@ -106,10 +116,8 @@ export async function fetchPortalIdentity(
 
 export function portalStartUrl() {
 	const start = new URL('/_account/start', location.origin);
-	start.searchParams.set(
-		'to',
-		location.pathname + location.search + location.hash,
-	);
+	start.searchParams.set('to', location.pathname + location.search);
+	start.hash = location.hash;
 	return start.href;
 }
 
@@ -265,6 +273,7 @@ export async function linkPortalUser(
 }
 
 export function activatePortalUser(user: User, profile: PortalProfile) {
+	setPortalProjectSupport(profile.projectAccess === true);
 	applyManagedSettings(user.id);
 	localStorage.removeItem('texlyre-current-user');
 	remember(profile, user.id);

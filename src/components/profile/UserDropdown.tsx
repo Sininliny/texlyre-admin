@@ -74,11 +74,11 @@ const UserDropdown: React.FC<UserDropdownProps> = ({
 				{portal && (
 					<>
 						<a className='ui-menu-item' href={portal.links.account}>
-							{t('Account')}
+							{t('Account & password')}
 						</a>
 						{portal.isAdmin && portal.links.admin && (
 							<a className='ui-menu-item' href={portal.links.admin}>
-								{t('Admin')}
+								{t('Community administration')}
 							</a>
 						)}
 						<a className='ui-menu-item' href={portal.links.forgejo}>
@@ -93,7 +93,7 @@ const UserDropdown: React.FC<UserDropdownProps> = ({
 								portal.linkLocalAccount();
 							}}
 						>
-							{t('Link an existing account')}
+							{t('Link a legacy browser profile')}
 						</button>
 						<button
 							type='button'
@@ -103,7 +103,7 @@ const UserDropdown: React.FC<UserDropdownProps> = ({
 								setImportOpen(true);
 							}}
 						>
-							{t('Import Account')}
+							{t('Import browser backup')}
 						</button>
 					</>
 				)}
@@ -144,11 +144,11 @@ const UserDropdown: React.FC<UserDropdownProps> = ({
 							className='ui-menu-item'
 							onClick={() => {
 								setIsOpen(false);
-								onOpenProfile();
+								onOpenProfile(portal ? 'data' : undefined);
 							}}
 						>
 							<EditIcon />
-							{t('Profile Settings')}
+							{portal ? t('Browser data') : t('Profile Settings')}
 						</button>
 						<button
 							type='button'
@@ -159,7 +159,7 @@ const UserDropdown: React.FC<UserDropdownProps> = ({
 							}}
 						>
 							<ExportIcon />
-							{t('Export Account')}
+							{portal ? t('Export browser backup') : t('Export Account')}
 						</button>
 						<div className='dropdown-separator' />
 						<button

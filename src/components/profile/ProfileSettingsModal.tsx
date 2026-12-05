@@ -26,41 +26,43 @@ const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
 }) => {
 	const { user } = useAuth();
 	const portal = usePortal();
-	const [tab, setTab] = useState<ProfileSettingsTab>(initialTab);
+	const [tab, setTab] = useState<ProfileSettingsTab>(
+		portal ? 'data' : initialTab,
+	);
 	const [isSubmitting, setIsSubmitting] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
 	useEffect(() => {
-		if (isOpen) setTab(initialTab);
-	}, [isOpen, initialTab]);
+		if (isOpen) setTab(portal ? 'data' : initialTab);
+	}, [isOpen, initialTab, portal]);
 
 	return (
 		<Modal
 			isOpen={isOpen}
 			onClose={onClose}
-			title={t('Profile Settings')}
+			title={portal ? t('Browser data') : t('Profile Settings')}
 			size='medium'
 			icon={UserIcon}
 		>
-			<div className='ui-tab-list' data-role='panel' data-variant='switcher'>
-				<button
-					type='button'
-					className={`ui-tab ${tab === 'account' ? 'active' : ''}`}
-					onClick={() => setTab('account')}
-				>
-					{t('Account')}
-				</button>
-				<button
-					type='button'
-					className={`ui-tab ${tab === 'data' ? 'active' : ''}`}
-					onClick={() => setTab('data')}
-				>
-					{t('Data')}
-				</button>
-			</div>
-
-			<br />
+			{!portal && (
+				<div className='ui-tab-list' data-role='panel' data-variant='switcher'>
+					<button
+						type='button'
+						className={`ui-tab ${tab === 'account' ? 'active' : ''}`}
+						onClick={() => setTab('account')}
+					>
+						{t('Account')}
+					</button>
+					<button
+						type='button'
+						className={`ui-tab ${tab === 'data' ? 'active' : ''}`}
+						onClick={() => setTab('data')}
+					>
+						{t('Data')}
+					</button>
+				</div>
+			)}
 
 			{error && (
 				<div className='ui-message' data-tone='error'>
@@ -73,13 +75,7 @@ const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
 				</div>
 			)}
 
-			{tab === 'account' && portal ? (
-				<p>
-					<a href={portal.links.account}>
-						{t('Manage profile and password in the account portal')}
-					</a>
-				</p>
-			) : tab === 'account' ? (
+			{tab === 'account' ? (
 				<ProfileAccountIdentitySection
 					isOpen={isOpen}
 					isSubmitting={isSubmitting}

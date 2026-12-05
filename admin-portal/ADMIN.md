@@ -10,6 +10,13 @@ Open `https://auth.<BASE_DOMAIN>/`, choose **Continue with Forgejo**, and sign i
 - **Update your own account.** Under **Account**, edit your display name or open Forgejo's password change screen. The page also explains how to set up TeXlyre backup with a Forgejo token. Use **Sign out** in TeXlyre or the portal to end the editor, portal and browser Forgejo sessions. Signing out within Forgejo alone leaves the portal and editor sessions active.
 - **Review activity.** **Audit log** shows portal sign-ups, sign-in exchanges and admin actions from the last 180 days. Forgejo records failed password attempts in its server log.
 
+## Community project sharing
+
+- New projects start private. In **Share Project**, enable links, choose **Can edit**, **Can read** or **Can comment**, set a lifetime from 1 to 90 days and copy the link. Recipients sign in with their community account. A commenter can read files and add project discussion posts. A reader can read files and discussion. Editors can use the full editor and participate in discussion.
+- Owners can show or delete each link later. Turning sharing off pauses all links and access granted through them. Turning it back on resumes links that still exist and have yet to expire. Deleting a link removes its access. If someone joined through several links, they keep the highest role still available to them.
+- Existing project IDs continue to work under the legacy sharing rules until migrated. Under **Admin → Project access**, verify the existing project owner, enter the project ID from the old URL and assign their Forgejo username. The project keeps its original data and ID. The owner shares it again using permissioned links.
+- TeXlyre’s user menu has separate entries for **Account & password**, **Community administration**, Forgejo and **Browser data**. Browser backups and removal affect local data. Project roles, share grants and discussions live in the portal database. The TeXlyre editor keeps project contents in browser storage and uses the existing Yjs service to synchronize them.
+
 ## Backup, upgrade and rollback
 
 - **Backup.** Pause the portal, then export its named volume with SQLite's database and journal files together. Keep the existing Forgejo and Yjs volume backups and copies of `.env`, Compose files and credentials in root-protected storage. Restart the portal after the export.

@@ -45,7 +45,7 @@ import AgentPermissionModal from '../agent/AgentPermissionModal';
 import ChatPanel from '../chat/ChatPanel';
 import CollabStatusIndicator from '../collab/CollabStatusIndicator';
 import CollaboratorAvatars from '../common/CollaboratorAvatars';
-import { EditIcon, ProjectsIcon } from '../common/Icons';
+import { CommentIcon, EditIcon, ProjectsIcon } from '../common/Icons';
 import Modal from '../common/Modal';
 import OfflineBanner from '../common/OfflineBanner';
 import ToastContainer from '../common/ToastContainer';
@@ -68,6 +68,8 @@ import UserDropdown from '../profile/UserDropdown';
 import ProjectForm from '../project/ProjectForm';
 import ShareProjectButton from '../project/ShareProjectButton';
 import ShareProjectModal from '../project/ShareProjectModal';
+import PortalShareModal from '../project/PortalShareModal';
+import type { ProjectAccess } from '../../services/PortalProjects';
 import SettingsButton from '../settings/SettingsButton';
 import KeyboardShortcutsModal from '../common/KeyboardShortcutsModal';
 import PrivacyModal from '../common/PrivacyModal';
@@ -83,6 +85,7 @@ const moduleLog = createNamedLogger('EditorApp');
 
 interface EditorAppProps {
 	docUrl: YjsDocUrl;
+	projectAccess?: ProjectAccess | null;
 	onBackToProjects: () => void;
 	onLogout: () => void;
 	targetDocId?: string | null;
@@ -91,6 +94,7 @@ interface EditorAppProps {
 
 const EditorAppView: React.FC<EditorAppProps> = ({
 	docUrl,
+	projectAccess,
 	onBackToProjects,
 	onLogout,
 	targetDocId,
@@ -864,10 +868,22 @@ const EditorAppView: React.FC<EditorAppProps> = ({
 				<div className='header-right scroll-x ui-actions' ref={headerRightRef}>
 					<CompileButtons />
 
-					<ShareProjectButton
-						className='header-share-button'
-						onOpenShareModal={() => setShowShareModal(true)}
-					/>
+					{projectAccess === 'editor' ? (
+						<button
+							className='button'
+							type='button'
+							title={t('Project discussion')}
+							aria-label={t('Project discussion')}
+							onClick={() => setShowShareModal(true)}
+						>
+							<CommentIcon />
+						</button>
+					) : (
+						<ShareProjectButton
+							className='header-share-button'
+							onOpenShareModal={() => setShowShareModal(true)}
+						/>
+					)}
 
 					{!isGuest && (
 						<BackupStatusIndicator
@@ -981,12 +997,22 @@ const EditorAppView: React.FC<EditorAppProps> = ({
 					simpleMode={true}
 				/>
 			</Modal>
-			<ShareProjectModal
-				isOpen={showShareModal}
-				onClose={() => setShowShareModal(false)}
-				projectName={projectName}
-				shareUrl={shareUrl}
-			/>
+			{projectAccess === 'owner' || projectAccess === 'editor' ? (
+				showShareModal && (
+					<PortalShareModal
+						id={storageProjectId}
+						access={projectAccess}
+						close={() => setShowShareModal(false)}
+					/>
+				)
+			) : (
+				<ShareProjectModal
+					isOpen={showShareModal}
+					onClose={() => setShowShareModal(false)}
+					projectName={projectName}
+					shareUrl={shareUrl}
+				/>
+			)}
 
 			{!isGuest && (
 				<>

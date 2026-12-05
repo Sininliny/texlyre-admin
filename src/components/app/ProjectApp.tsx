@@ -39,6 +39,7 @@ import ProjectDeleteModal from '../project/ProjectDeleteModal';
 import ProjectForm from '../project/ProjectForm';
 import ProjectImportModal from '../project/ProjectImportModal';
 import ProjectList from '../project/ProjectList';
+import CommunityProjects from '../project/CommunityProjects';
 import ProjectPanel from '../project/ProjectPanel';
 import SettingsButton from '../settings/SettingsButton';
 import PrivacyModal from '../common/PrivacyModal';
@@ -1197,6 +1198,19 @@ const ProjectApp: React.FC<ProjectManagerProps> = ({
 				</ResizablePanel>
 
 				<div className='editor-container'>
+					<CommunityProjects
+						localIds={projects.map((project) => project.id)}
+						open={(project) =>
+							onOpenProject(
+								'yjs:' + project.id,
+								project.name,
+								'',
+								undefined,
+								undefined,
+								project.id,
+							)
+						}
+					/>
 					{error && (
 						<div
 							className='ui-message'

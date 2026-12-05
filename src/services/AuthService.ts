@@ -17,6 +17,13 @@ import { cleanupProjectDatabases } from '../utils/dbDeleteUtils';
 import { generateYjsProjectId } from '../utils/urlUtils';
 import { getUserDataKey } from '../utils/userDataUtils';
 import { portalConfig, setPortalUserId } from './PortalRuntime';
+import {
+	cacheProjectOwnership,
+	hasCachedProjectOwnership,
+	ProjectRequestError,
+	projectRequest,
+	supportsPortalProjects,
+} from './PortalProjects';
 import { diskBackupService } from './DiskBackupService';
 
 const moduleLog = createNamedLogger('AuthService');
@@ -251,7 +258,11 @@ class AuthService {
 		const tx = db.transaction(this.PROJECT_STORE, 'readwrite');
 		const projects = await tx.store.index('ownerId').getAll(oldUserId);
 		for (const project of projects) {
-			await tx.store.put({ ...project, ownerId: newUserId, updatedAt: Date.now() });
+			await tx.store.put({
+				...project,
+				ownerId: newUserId,
+				updatedAt: Date.now(),
+			});
 		}
 		await tx.done;
 	}
@@ -581,7 +592,12 @@ class AuthService {
 			? project.docUrl.startsWith('yjs:')
 				? project.docUrl.slice(4)
 				: project.docUrl
-			: generateYjsProjectId();
+			: supportsPortalProjects()
+				? (await projectRequest<{ id: string }>('', { name: project.name })).id
+				: generateYjsProjectId();
+
+		if (!project.docUrl && supportsPortalProjects())
+			cacheProjectOwnership(projectId, 'owner');
 
 		const docUrl =
 			project.docUrl ||
@@ -622,6 +638,20 @@ class AuthService {
 
 		if (existingProject.ownerId !== this.currentUser?.id) {
 			throw new Error(t('You do not have permission to update this project'));
+		}
+		if (
+			existingProject.name !== project.name &&
+			supportsPortalProjects() &&
+			(project.id.startsWith('c-') || hasCachedProjectOwnership(project.id))
+		) {
+			try {
+				await projectRequest('/' + project.id, {
+					action: 'rename',
+					name: project.name,
+				});
+			} catch (error) {
+				if (!(error instanceof TypeError)) throw error;
+			}
 		}
 
 		const updatedProject: Project = {
@@ -681,6 +711,18 @@ class AuthService {
 		if (project.ownerId !== this.currentUser?.id) {
 			throw new Error(t('You do not have permission to delete this project'));
 		}
+		if (
+			supportsPortalProjects() &&
+			(id.startsWith('c-') || hasCachedProjectOwnership(id))
+		) {
+			try {
+				await projectRequest('/' + id, { action: 'archive' });
+			} catch (error) {
+				if (!(error instanceof ProjectRequestError) || error.status !== 403)
+					throw error;
+			}
+			cacheProjectOwnership(id, null);
+		}
 
 		await this.db?.delete(this.PROJECT_STORE, id);
 		await cleanupProjectDatabases(project);
@@ -693,7 +735,8 @@ class AuthService {
 	async getProjectById(id: string): Promise<Project | null> {
 		if (!this.db) await this.initialize();
 		const project = await this.db?.get(this.PROJECT_STORE, id);
-		if (portalConfig() && project?.ownerId !== this.currentUser?.id) return null;
+		if (portalConfig() && project?.ownerId !== this.currentUser?.id)
+			return null;
 		return project ?? null;
 	}
 

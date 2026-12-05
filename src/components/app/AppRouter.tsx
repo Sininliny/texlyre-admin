@@ -9,9 +9,17 @@ import {
 	Suspense,
 } from 'react';
 
+import { t } from '@/i18n';
 import { createNamedLogger } from '@/logging';
 import { useAuth } from '../../hooks/useAuth';
 import { useDiskFiles } from '../../hooks/useDiskFiles';
+import { usePortalProjectAccess } from '../../hooks/usePortalProjectAccess';
+import {
+	canEditProject,
+	projectRequest,
+	supportsPortalProjects,
+} from '../../services/PortalProjects';
+import PortalProjectReader from '../project/PortalProjectReader';
 import { collabService } from '../../services/CollabService';
 import { fileStoreService } from '../../services/FileStoreService';
 import {
@@ -110,6 +118,7 @@ const downloadAndExtractZip = async (
 
 const AppRouter: React.FC = () => {
 	const {
+		user,
 		isAuthenticated,
 		isInitializing,
 		logout,
@@ -129,7 +138,35 @@ const AppRouter: React.FC = () => {
 	const [isCreatingProject, setIsCreatingProject] = useState(false);
 	const [showPrivacy, setShowPrivacy] = useState(false);
 	const [pendingShare, setPendingShare] = useState<PendingShare | null>(null);
-	const { launchedFiles, clearLaunchedFiles } = useDiskFiles(docUrl);
+	const [shareToken, setShareToken] = useState<string | null>(null);
+	const [shareError, setShareError] = useState('');
+	const projectId = docUrl?.slice(4) ?? null;
+	const access = usePortalProjectAccess(projectId, user?.id);
+	const { launchedFiles, clearLaunchedFiles } = useDiskFiles(
+		canEditProject(access.role) ? docUrl : null,
+	);
+
+	useEffect(() => {
+		if (!shareToken || !isAuthenticated || isInitializing) return;
+		const controller = new AbortController();
+		void projectRequest<{ id: string }>(
+			'/redeem',
+			{ token: shareToken },
+			controller.signal,
+		)
+			.then(({ id }) => {
+				if (controller.signal.aborted) return;
+				setShareToken(null);
+				replaceHash('yjs:' + id);
+			})
+			.catch((error) => {
+				if (controller.signal.aborted) return;
+				setShareError(error.message);
+				setShareToken(null);
+				replaceHash('');
+			});
+		return () => controller.abort();
+	}, [shareToken, isAuthenticated, isInitializing]);
 
 	const [isPdfViewerWindow, setIsPdfViewerWindow] = useState(false);
 	const [pdfViewerProjectId, setPdfViewerProjectId] = useState<string | null>(
@@ -208,6 +245,12 @@ const AppRouter: React.FC = () => {
 
 	const resolveViewFromHash = useCallback(
 		(hashUrl: string) => {
+			if (supportsPortalProjects() && hashUrl.startsWith('share:')) {
+				setShareError('');
+				setShareToken(hashUrl.slice(6) || '-');
+				setDocUrl(null);
+				return;
+			}
 			if (hashUrl === 'privacy-policy') {
 				setShowPrivacy(true);
 				return;
@@ -306,12 +349,21 @@ const AppRouter: React.FC = () => {
 			resolveViewFromHash(window.location.hash.substring(1));
 		};
 		window.addEventListener('popstate', handlePopState);
-		return () => window.removeEventListener('popstate', handlePopState);
+		window.addEventListener('hashchange', handlePopState);
+		return () => {
+			window.removeEventListener('popstate', handlePopState);
+			window.removeEventListener('hashchange', handlePopState);
+		};
 	}, [resolveViewFromHash]);
 
 	useEffect(() => {
 		const checkAndCreateProject = async () => {
-			if (isAuthenticated && !isInitializing && docUrl) {
+			if (
+				isAuthenticated &&
+				!isInitializing &&
+				docUrl &&
+				(access.role === 'owner' || access.role === 'legacy')
+			) {
 				const lastCheckedUrl = sessionStorage.getItem('lastCheckedDocUrl');
 				if (lastCheckedUrl === docUrl) {
 					return;
@@ -363,6 +415,7 @@ const AppRouter: React.FC = () => {
 		docUrl,
 		getProjects,
 		createProjectForDocument,
+		access.role,
 	]);
 
 	useEffect(() => {
@@ -449,6 +502,7 @@ const AppRouter: React.FC = () => {
 	};
 
 	const handleBackToProjects = () => {
+		setShareError('');
 		setCurrentView('projects');
 		setDocUrl(null);
 		setCurrentProjectId(null);
@@ -487,8 +541,48 @@ const AppRouter: React.FC = () => {
 
 	const incomingFiles = pendingShare?.files ?? launchedFiles;
 
-	if (isInitializing || isCreatingProject) {
+	if (
+		isInitializing ||
+		isCreatingProject ||
+		shareToken ||
+		(docUrl && access.pending)
+	) {
 		return <LoadingScreen />;
+	}
+
+	if (shareError || (docUrl && currentView === 'editor' && !access.role)) {
+		return (
+			<main
+				className='app-container ui-stack'
+				data-gap='md'
+				style={{ padding: '1rem' }}
+			>
+				<h1>{t('Project access unavailable')}</h1>
+				<p role='alert'>
+					{shareError ||
+						access.error ||
+						t('Ask the project owner for an active share link.')}
+				</p>
+				<button className='button' type='button' onClick={handleBackToProjects}>
+					{t('Back to Projects')}
+				</button>
+			</main>
+		);
+	}
+
+	if (
+		projectId &&
+		(access.role === 'reader' || access.role === 'commenter') &&
+		currentView === 'editor'
+	) {
+		return (
+			<PortalProjectReader
+				key={projectId}
+				id={projectId}
+				role={access.role}
+				back={handleBackToProjects}
+			/>
+		);
 	}
 
 	if (isPdfViewerWindow && pdfViewerProjectId) {
@@ -508,7 +602,9 @@ const AppRouter: React.FC = () => {
 				<ProjectApp onOpenProject={handleOpenProject} onLogout={handleLogout} />
 			) : currentView === 'editor' && docUrl ? (
 				<EditorApp
+					key={docUrl}
 					docUrl={docUrl}
+					projectAccess={access.role}
 					onBackToProjects={handleBackToProjects}
 					onLogout={handleLogout}
 					targetDocId={targetDocId}

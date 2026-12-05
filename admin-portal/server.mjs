@@ -5,6 +5,7 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { accountService, active, displayName, integer, linkState, modes, role, username } from './accounts.mjs';
 import { forgejoClient, humanError, PortalError } from './forgejo.mjs';
+import { projectService, validProjectId } from './projects.mjs';
 import { day, digest, isToken, minute, openStore, reusableInvite, secret } from './store.mjs';
 import * as view from './views.mjs';
 import { syncServer } from './websocket.mjs';
@@ -69,6 +70,10 @@ function html(res, body, status = 200) {
   res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8' }).end(body);
 }
 
+function json(res, body, status = 200) {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' }).end(JSON.stringify(body));
+}
+
 function redirect(res, location, code = 303) {
   res.writeHead(code, { Location: location }).end();
 }
@@ -126,6 +131,7 @@ function limiter() {
 export function createPortal(config, forgejo = forgejoClient(config)) {
   const store = openStore(config.dataPath);
   const accounts = accountService(store, forgejo, config);
+  const projects = projectService(store, config.localKeySecret);
   const { query } = store;
   const enforceLimit = limiter();
   const editorCache = new Map();
@@ -174,6 +180,17 @@ export function createPortal(config, forgejo = forgejoClient(config)) {
   }
 
   async function onEditor(req, res, url) {
+    if (url.pathname === '/_account/projects' || url.pathname.startsWith('/_account/projects/')) {
+      try {
+        const session = await editorSession(req);
+        if (!session) throw new PortalError(401, 'Sign in to continue.');
+        return await onProjects(req, res, url, session);
+      } catch (error) {
+        const safe = humanError(error);
+        if (!(error instanceof PortalError)) console.error('Project request failed', error.constructor.name);
+        return json(res, { error: safe.message }, safe.status);
+      }
+    }
     if (req.method === 'GET' && url.pathname === '/_account/me') {
       const site = req.headers['sec-fetch-site'];
       if (site !== undefined && site !== 'same-origin') return res.writeHead(403).end();
@@ -185,6 +202,7 @@ export function createPortal(config, forgejo = forgejoClient(config)) {
       const localKey = createHmac('sha256', config.localKeySecret).update('forgejo:' + subject).digest('base64url');
       return res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' }).end(JSON.stringify({
         subject, username: user.login, displayName: user.full_name?.trim() || user.login,
+        projectAccess: true,
         isAdmin, localKey, sessionExpires: session.expires,
         links: {
           account: config.authOrigin + '/account',
@@ -216,6 +234,41 @@ export function createPortal(config, forgejo = forgejoClient(config)) {
       return html(res, view.editorComplete(config));
     }
     throw new PortalError(404, 'This page does not exist.');
+  }
+
+  async function onProjects(req, res, url, session) {
+    const root = '/_account/projects';
+    const path = url.pathname;
+    const isPost = req.method === 'POST';
+    if (!isPost && req.method !== 'GET') throw new PortalError(405, 'Use GET or POST.');
+    const values = isPost ? await parseForm(req, config.editorOrigin) : null;
+    if (isPost && !store.lookupSession('editor', getCookie(req, editorCookie))) {
+      throw new PortalError(401, 'Sign in to continue.');
+    }
+    if (path === root) {
+      if (!isPost) return json(res, projects.list(session.subject));
+      enforceLimit(req, 'community project creation');
+      return json(res, { id: projects.create(values.get('name'), session.subject) }, 201);
+    }
+    if (path === root + '/redeem' && isPost) {
+      enforceLimit(req, 'project share redemption');
+      return json(res, projects.redeem(values.get('token'), session.subject));
+    }
+    const [, id, resource] = path.slice(root.length).split('/');
+    if (!validProjectId(id) || path !== root + '/' + id + (resource ? '/' + resource : '')) {
+      throw new PortalError(404, 'This project endpoint does not exist.');
+    }
+    if (!resource) return json(res, isPost
+      ? projects.update(id, session, values.get('action'), values)
+      : { role: projects.role(id, session.subject) });
+    if (resource === 'links') return json(res, projects.manage(id, session, isPost ? values.get('action') : 'list', values));
+    if (resource === 'comments') {
+      const action = isPost ? values.get('action') : 'list';
+      if (!['list', 'add', 'delete'].includes(action)) throw new PortalError(400, 'Unknown comment action.');
+      if (action === 'add') enforceLimit(req, 'project comments');
+      return json(res, projects.comments(id, session, action, values));
+    }
+    throw new PortalError(404, 'This project endpoint does not exist.');
   }
 
   async function onAuth(req, res, url) {
@@ -351,6 +404,7 @@ export function createPortal(config, forgejo = forgejoClient(config)) {
       return html(res, view.invites(user, csrf, records, settings));
     }
     if (pathname === '/admin/settings') return html(res, view.settingsPage(user, csrf, settings));
+    if (pathname === '/admin/projects') return html(res, view.projectsPage(user, csrf));
     if (pathname === '/admin/audit') {
       const page = integer(url.searchParams.get('page') ?? '1', 'Page', 1, 10000) - 1;
       const records = query('SELECT * FROM audit ORDER BY id DESC LIMIT 101 OFFSET ?').all(page * 100);
@@ -360,6 +414,18 @@ export function createPortal(config, forgejo = forgejoClient(config)) {
   }
 
   async function onAdminPost(res, path, form, user) {
+    if (path === '/admin/projects') {
+      const id = form.get('project')?.trim();
+      if (!id) throw new PortalError(400, 'Enter the existing project ID.');
+      const owner = await forgejo.user(username(form.get('owner')));
+      if (!active(owner) || accounts.waiting(owner) || owner.login === config.botUsername) {
+        throw new PortalError(400, 'Select an active member as the project owner.');
+      }
+      projects.create(form.get('name'), owner.id, id);
+      store.audit(user.login, 'Assigned legacy project owner', id + ' · ' + owner.login);
+      return html(res, view.message('Project owner assigned', 'The owner can now create new permissioned share links in the editor.',
+        '/admin/projects', 'Back to project access'));
+    }
     if (path === '/admin/users') {
       const token = await accounts.create(form, user);
       return html(res, view.issued(user, 'Set-password link', config.authOrigin + '/setup#' + token, '/admin'));
@@ -472,7 +538,7 @@ export function createPortal(config, forgejo = forgejoClient(config)) {
     }
   });
 
-  return { web, gate, sync: syncServer(config, editorSession), store };
+  return { web, gate, sync: syncServer(config, editorSession, projects), store };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

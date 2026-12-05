@@ -5,6 +5,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { WebSocket, WebSocketServer } from 'ws';
 import { PortalError } from './forgejo.mjs';
 import { createPortal } from './server.mjs';
 import { day, digest, secret } from './store.mjs';
@@ -79,12 +80,19 @@ async function fixture(t) {
   const folder = await mkdtemp(join(tmpdir(), 'texlyre-portal-test-'));
   const backend = http.createServer();
   const sockets = new Set();
+  const ws = new WebSocketServer({ noServer: true });
+  const upstreamMessages = [];
+  ws.on('connection', socket => socket.on('message', bytes => {
+    upstreamMessages.push([...bytes]);
+    socket.send(bytes);
+  }));
   let incoming;
-  backend.on('upgrade', (req, socket) => {
+  backend.on('upgrade', (req, socket, head) => {
     sockets.add(socket);
     socket.on('error', () => socket.destroy());
     socket.on('close', () => sockets.delete(socket));
     incoming = req;
+    if (!req.url.endsWith('/test-room')) return ws.handleUpgrade(req, socket, head, client => ws.emit('connection', client));
     socket.write('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n');
   });
   const yjsUpstream = new URL(await listen(backend));
@@ -127,12 +135,133 @@ async function fixture(t) {
     return { request, cookie, jar };
   }
 
-  return { app, forgejo, browser, gate, sync, incoming: () => incoming };
+  return { app, forgejo, browser, gate, sync, upstreamMessages, incoming: () => incoming };
 }
 
 function tokenFrom(html, kind) {
   return html.match(new RegExp('/' + kind + '#([A-Za-z0-9_-]{43})'))?.[1];
 }
+
+test('community project roles, links, comments and WebSocket permissions stay in sync', async t => {
+  const { app, forgejo, browser, sync, upstreamMessages } = await fixture(t);
+  const root = '/_account/projects';
+  const owner = browser(editor, forgejo.users.get('owner'), 'editor');
+  const peer = (name, id) => {
+    const user = { login: name, id, active: true };
+    forgejo.users.set(name, user);
+    return browser(editor, user, 'editor');
+  };
+  const reader = peer('reader', 800);
+  const commenter = peer('reviewer', 801);
+  const editorUser = peer('editor', 802);
+  const outsider = peer('outsider', 803);
+  const created = await owner.request(root, { name: 'Community paper' });
+  assert.equal(created.status, 201);
+  const { id } = await created.json();
+  assert.match(id, /^c-/);
+  assert.equal((await outsider.request(root + '/' + id, { action: 'archive' })).status, 403);
+  const links = root + '/' + id + '/links';
+  const comments = root + '/' + id + '/comments';
+  const create = role => owner.request(links, { action: 'create', role, days: '7' });
+  assert.equal((await create('reader')).status, 409);
+  assert.equal((await owner.request(links, { action: 'settings', enabled: 'true' })).status, 200);
+  assert.equal((await create('owner')).status, 400);
+  assert.equal((await editorUser.request(links)).status, 403);
+  const redeem = (person, token) => person.request(root + '/redeem', { token });
+  for (const [access, person] of [['reader', reader], ['commenter', commenter], ['editor', editorUser]]) {
+    const { token } = await (await create(access)).json();
+    assert.deepEqual(await (await redeem(person, token)).json(), { id, role: access });
+  }
+  assert.equal((await reader.request(comments, { action: 'add', body: 'No' })).status, 403);
+  const note = await (await commenter.request(comments, { action: 'add', body: 'Review the derivation' })).json();
+  assert.equal(note[0].author, 'reviewer');
+  assert.equal((await (await reader.request(comments)).json())[0].body, 'Review the derivation');
+  assert.equal((await reader.request(comments, { action: 'delete', comment: note[0].id })).status, 403);
+  assert.equal((await editorUser.request(comments, { action: 'delete', comment: note[0].id })).status, 404);
+  assert.equal((await outsider.request(comments)).status, 403);
+
+  function socket(person, collection = 'files_v1') {
+    return new WebSocket(sync.replace('http:', 'ws:') + '/yjs/test/' + id + '-' + collection, {
+      origin: editor, headers: { Cookie: person.cookie() },
+    });
+  }
+  async function refused(person, collection) {
+    const ws = socket(person, collection);
+    ws.on('error', () => {});
+    const [request, response] = await once(ws, 'unexpected-response');
+    request.destroy();
+    assert.equal(response.statusCode, 403);
+  }
+  await refused(outsider);
+  await refused(reader, 'chat?fake=-files_v1');
+  const readSocket = socket(reader);
+  const reviewSocket = socket(commenter);
+  const editSocket = socket(editorUser);
+  t.after(() => { readSocket.terminate(); reviewSocket.terminate(); editSocket.terminate(); });
+  await Promise.all([readSocket, reviewSocket, editSocket].map(ws => once(ws, 'open')));
+  const read = new Uint8Array([0, 0, 1, 0]);
+  const write = new Uint8Array([0, 2, 1, 0]);
+  for (const ws of [readSocket, reviewSocket]) {
+    ws.send(write);
+    const echo = once(ws, 'message');
+    ws.send(read);
+    assert.deepEqual([...(await echo)[0]], [...read]);
+  }
+  const edited = once(editSocket, 'message');
+  editSocket.send(write);
+  assert.deepEqual([...(await edited)[0]], [...write]);
+  assert.deepEqual(upstreamMessages, [[...read], [...read], [...write]]);
+
+  const { links: list } = await (await owner.request(links)).json();
+  assert(list.every(link => !('token' in link)));
+  const commentLink = list.find(item => item.role === 'commenter').id;
+  assert.equal((await commenter.request(links, { action: 'copy', link: commentLink })).status, 403);
+  const { token: copied } = await (await owner.request(links, { action: 'copy', link: commentLink })).json();
+  assert.deepEqual(await (await redeem(commenter, copied)).json(), { id, role: 'commenter' });
+  const readerClosed = once(readSocket, 'close');
+  assert.equal((await owner.request(links, { action: 'delete', link: list.find(item => item.role === 'reader').id })).status, 200);
+  await readerClosed;
+  await refused(reader);
+  const reviewerClosed = once(reviewSocket, 'close');
+  const editorClosed = once(editSocket, 'close');
+  await owner.request(links, { action: 'settings', enabled: 'false' });
+  await Promise.all([reviewerClosed, editorClosed]);
+  assert.equal((await commenter.request(comments)).status, 403);
+  await owner.request(links, { action: 'settings', enabled: 'true' });
+  app.store.query("UPDATE project_links SET expires = 0 WHERE role = 'editor'").run();
+  await refused(editorUser);
+  assert.deepEqual(await (await outsider.request(root)).json(), []);
+  assert.deepEqual(await (await commenter.request(root)).json(), [{ id, name: 'Community paper', role: 'commenter' }]);
+  const project = root + '/' + id;
+  assert.equal((await editorUser.request(project, { action: 'archive' })).status, 403);
+  assert.equal((await owner.request(project, { action: 'rename', name: 'Revised title' })).status, 200);
+  assert.equal((await (await commenter.request(root)).json())[0].name, 'Revised title');
+  assert.equal((await owner.request(project, { action: 'archive' })).status, 200);
+  assert.deepEqual(await (await owner.request(root)).json(), []);
+  await refused(commenter);
+});
+
+test('only site administrators can assign ownership of an existing legacy project', async t => {
+  const { forgejo, browser } = await fixture(t);
+  const owner = forgejo.users.get('owner');
+  const member = { login: 'regular-member', id: 21, active: true };
+  forgejo.users.set(member.login, member);
+  const admin = browser(origin, owner);
+  const memberAdmin = browser(origin, member);
+  const currentUser = browser(editor, member, 'editor');
+  const adminEditor = browser(editor, owner, 'editor');
+  const project = '35886431-d473-42bc-908c-066326f88f87';
+  const path = '/_account/projects/' + project;
+  const fields = { project, owner: member.login, name: 'Existing Latex' };
+  assert.deepEqual(await (await currentUser.request(path)).json(), { role: 'legacy' });
+  await admin.request('/admin/projects');
+  await memberAdmin.request('/account');
+  assert.equal((await memberAdmin.request('/admin/projects', fields)).status, 403);
+  assert.equal((await admin.request('/admin/projects', fields)).status, 200);
+  assert.deepEqual(await (await currentUser.request(path)).json(), { role: 'owner' });
+  assert.deepEqual(await (await adminEditor.request(path)).json(), { role: null });
+  assert.equal((await admin.request('/admin/projects', fields)).status, 409);
+});
 
 async function upgrade(base, cookie, source = editor) {
   return new Promise((resolve, reject) => {

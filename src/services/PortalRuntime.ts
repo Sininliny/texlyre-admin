@@ -15,6 +15,7 @@ export interface PortalIdentity {
 	username: string;
 	displayName: string;
 	isAdmin: boolean;
+	projectAccess?: boolean;
 	localKey: string;
 	sessionExpires: number;
 	links: PortalLinks;

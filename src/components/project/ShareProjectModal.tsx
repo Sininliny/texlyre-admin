@@ -4,6 +4,7 @@ import type React from 'react';
 import { useEffect, useMemo, useState } from 'react';
 
 import { t } from '@/i18n';
+import { supportsPortalProjects } from '../../services/PortalProjects';
 import { useCollab } from '../../hooks/useCollab';
 import { useLSPConfig } from '../../hooks/useLSPConfig';
 import { useSharedTools } from '../../hooks/useSharedTools';
@@ -137,9 +138,13 @@ const ShareProjectModal: React.FC<ShareProjectModalProps> = ({
 						{projectName}"
 					</h4>
 					<p className='ui-meta'>
-						{t(
-							'Anyone with this link can view and collaborate on this project.',
-						)}
+						{supportsPortalProjects()
+							? t(
+									'This legacy link gives signed-in members editing access. Ask a site administrator to assign a project owner before sharing it with restricted permissions.',
+								)
+							: t(
+									'Anyone with this link can view and collaborate on this project.',
+								)}
 					</p>
 				</div>
 

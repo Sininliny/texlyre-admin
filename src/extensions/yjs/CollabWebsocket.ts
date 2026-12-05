@@ -3,6 +3,7 @@ import { WebsocketProvider } from 'y-websocket';
 import type * as Y from 'yjs';
 
 import { createNamedLogger } from '@/logging';
+import { portalConfig } from '../../services/PortalRuntime';
 
 const moduleLog = createNamedLogger('CollabWebsocket');
 
@@ -31,6 +32,7 @@ class WebsocketProviderRegistry {
 		try {
 			const provider = new WebsocketProvider(options.serverUrl, roomName, doc, {
 				params: options.params,
+				disableBc: Boolean(portalConfig()),
 			});
 
 			this.providers.set(roomName, {

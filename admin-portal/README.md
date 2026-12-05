@@ -2,7 +2,7 @@
 
 Single-instance account portal, editor gate and WebSocket proxy for TeXlyre 0.14.1, Traefik 3.7 and Forgejo 15. Forgejo owns accounts and passwords. The portal uses Forgejo OAuth/OIDC with PKCE and keeps registration state, link digests, sessions and 180 days of portal audit events in SQLite. Members change their password in the native Forgejo screen linked from **Account**. The editor and the sync handshake use the same host-only session. The portal rechecks Forgejo access and closes already-open sync sockets when the session is revoked or becomes invalid. Forgejo Git and API routes keep their normal authentication.
 
-See [Admin guide](ADMIN.md) for daily use and [Test report](TEST-REPORT.md) for current verification. Run the local regression suite with Node 24 using `node --test admin-portal/portal.test.mjs` from the checkout. The production image has no npm dependencies.
+See [Admin guide](ADMIN.md) for daily use and [Test report](TEST-REPORT.md) for current verification. With Node 24, run `npm ci --prefix admin-portal` and `node --test admin-portal/portal.test.mjs` from the checkout. The portal uses `ws` to enforce project roles on WebSocket messages before forwarding them to Yjs.
 
 ## Configuration and staging
 
