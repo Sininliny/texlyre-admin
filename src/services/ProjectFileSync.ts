@@ -4,9 +4,14 @@ import type { FileNode } from '../types/files';
 import { isTemporaryFile } from '../utils/fileUtils';
 
 export const PROJECT_FILE_SYNC_ROOM = 'files_v1';
-const MAX_FILE_BYTES = 4 * 1024 * 1024;
-const MAX_PROJECT_BYTES = 16 * 1024 * 1024;
-const MAX_PATHS = 2048;
+export const PROJECT_FILE_SYNC_LIMITS = {
+	fileMiB: 16,
+	projectMiB: 48,
+	paths: 2048,
+} as const;
+const BYTES_PER_MIB = 1024 * 1024;
+const MAX_FILE_BYTES = PROJECT_FILE_SYNC_LIMITS.fileMiB * BYTES_PER_MIB;
+const MAX_PROJECT_BYTES = PROJECT_FILE_SYNC_LIMITS.projectMiB * BYTES_PER_MIB;
 
 interface FileSnapshot {
 	type: FileNode['type'];
@@ -99,7 +104,7 @@ export function planProjectFileSync(
 		if (!remote) continue;
 		const size = contentSize(remote.content);
 		if (
-			remoteByPath.size >= MAX_PATHS ||
+			remoteByPath.size >= PROJECT_FILE_SYNC_LIMITS.paths ||
 			totalBytes + size > MAX_PROJECT_BYTES
 		) {
 			limited = true;
@@ -159,7 +164,7 @@ export function planProjectFileSync(
 		if (
 			size > MAX_FILE_BYTES ||
 			nextTotal > MAX_PROJECT_BYTES ||
-			(!remote && pathCount >= MAX_PATHS)
+			(!remote && pathCount >= PROJECT_FILE_SYNC_LIMITS.paths)
 		) {
 			limited = true;
 			continue;

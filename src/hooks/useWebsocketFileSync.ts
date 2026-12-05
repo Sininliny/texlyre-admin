@@ -12,6 +12,7 @@ import {
 import { normalizeNotificationMode } from '../services/NotificationService';
 import {
 	planProjectFileSync,
+	PROJECT_FILE_SYNC_LIMITS,
 	PROJECT_FILE_SYNC_ROOM,
 	readFileSnapshot,
 } from '../services/ProjectFileSync';
@@ -133,7 +134,8 @@ export function useWebsocketFileSync(docUrl: YjsDocUrl): FileSyncContextType {
 				if (result.limited) {
 					report(
 						t(
-							'File sync limits reached. Some files remain local (4 MiB per file, 16 MiB and 2,048 paths per project).',
+							'File sync limits reached. Some files remain local ({fileMiB} MiB per file, {projectMiB} MiB and {paths} paths per project).',
+							PROJECT_FILE_SYNC_LIMITS,
 						),
 					);
 				}

@@ -1,6 +1,8 @@
 import { planProjectFileSync } from '@src/services/ProjectFileSync';
 import type { FileNode } from '@src/types/files';
 
+const MIB = 1024 * 1024;
+
 function file(path: string, values: Partial<FileNode> = {}): FileNode {
 	return {
 		id: path,
@@ -59,7 +61,7 @@ describe('project file synchronization', () => {
 			file('/local.tex', { content: 'local', excludeFromSync: true }),
 			file('/.texlyre_temp/log'),
 			file('/../outside.tex'),
-			file('/too-large.bin', { content: new ArrayBuffer(4 * 1024 * 1024 + 1) }),
+			file('/too-large.bin', { content: new ArrayBuffer(16 * MIB + 1) }),
 			file('/linked.tex', { content: 'live in the document room', documentId: 'live' }),
 		], [], 'prefer-latest');
 		expect(limited).toBe(true);
@@ -67,5 +69,28 @@ describe('project file synchronization', () => {
 		expect(publish.get('/linked.tex')).toMatchObject({ documentId: 'live', content: undefined });
 		expect(planProjectFileSync([file('/linked.tex', { excludeFromSync: true, lastModified: 0 })],
 			publish, 'prefer-latest').receive).toEqual([]);
+	});
+
+	it('syncs images up to 16 MiB each and 48 MiB in total', () => {
+		const image = new Uint8Array(16 * MIB);
+		image[image.length - 1] = 255;
+		const images = ['diagram.png', 'photo.jpg', 'plot.pdf'].map((name) =>
+			file(`/figures/${name}`, { content: image.buffer, isBinary: true }),
+		);
+		const overflow = file('/figures/overflow.png', {
+			content: new ArrayBuffer(1),
+		});
+		const { publish, limited } = planProjectFileSync(
+			[...images, overflow],
+			[],
+			'prefer-latest',
+		);
+		expect([...publish.keys()]).toEqual(images.map(({ path }) => path));
+		expect(limited).toBe(true);
+
+		const { receive } = planProjectFileSync([], publish, 'prefer-latest');
+		expect(receive.map(({ size }) => size)).toEqual([16 * MIB, 16 * MIB, 16 * MIB]);
+		const receivedImage = new Uint8Array(receive[0].content as ArrayBuffer);
+		expect(receivedImage[receivedImage.length - 1]).toBe(255);
 	});
 });
